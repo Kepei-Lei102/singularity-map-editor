@@ -26,7 +26,9 @@ export interface VolumeGeom {
 
 /** 有高度、并且是普通物件才有体积；触发区、零高度贴花照旧平面画。 */
 export function isVolume(o: MapObject): boolean {
-  return o.kind === 'object' && Number.isFinite(o.height) && o.height > 0;
+  const art = o.artHeight;
+  const hasArt = typeof art === 'number' && Number.isFinite(art) && art > 0;
+  return o.kind === 'object' && (hasArt || (Number.isFinite(o.height) && o.height > 0));
 }
 
 export function volumeGeom(o: MapObject): VolumeGeom {
@@ -74,6 +76,7 @@ export function drawVolumeObject(
   ctx: CanvasRenderingContext2D, o: MapObject, player: boolean, zoom: number,
   alpha: number, texture?: TextureSpec, imageOf?: (mediaId: string) => CanvasImageSource | null,
 ): void {
+  if (player && o.hidden) return; // 第二道防线：上游也过滤，但这里必须 fail-closed
   const g = volumeGeom(o);
   const ghost = player
     ? (o.ghost ?? (!!o.blocksWhen && !o.blocksWhen.includes(o.state)))

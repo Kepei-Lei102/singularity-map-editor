@@ -15,7 +15,7 @@ import { CS, colName, distToRect, gridDist } from '../core/util';
 import { CLEAR_BANDS, visibleMarks } from './perception';
 import { viewerOf, visionOf } from './sight';
 import { textureImage } from './texture';
-import { VIEW_SIN, WALL_CELLS, drawVolumeObject, drawWallFragment, tokenDepthScale, volumeGeom } from './volume';
+import { VIEW_SIN, WALL_CELLS, drawVolumeObject, drawWallFragment, isVolume, tokenDepthScale, volumeGeom } from './volume';
 
 export type Mode = 'edit' | 'prep' | 'run' | 'player';
 export interface Rect { x: number; y: number; w: number; h: number }
@@ -227,7 +227,7 @@ const tokenGlyph = (name: string) => {
   return s.trim().charAt(0) || '?';
 };
 
-function drawObject(ctx: CanvasRenderingContext2D, o: MapObject, player: boolean, zoom: number, scale: number, labelOnly = false, showLabel = true, texture?: TextureSpec, imageOf?: (mediaId: string) => CanvasImageSource | null) {
+function drawObject(ctx: CanvasRenderingContext2D, o: MapObject, player: boolean, zoom: number, scale: number, labelOnly = false, showLabel = true, texture?: TextureSpec, imageOf?: (mediaId: string) => CanvasImageSource | null, alpha = 1) {
   const ax = (o.anchor?.x ?? 0) / 3, ay = (o.anchor?.y ?? 0) / 3;
   const X = (o.x + ax) * CS, Y = (o.y + ay) * CS, W = o.w * CS, H = o.h * CS;
   // 靠状态开合的物件（隔断、门）：此刻不挡路时只画虚线轮廓，表示板片收起了、人可以从这里过去。
@@ -238,7 +238,7 @@ function drawObject(ctx: CanvasRenderingContext2D, o: MapObject, player: boolean
   if (!labelOnly) {
     if (ghost) {
       ctx.save();
-      ctx.globalAlpha = player ? 0.5 : 0.75;
+      ctx.globalAlpha = (player ? 0.5 : 0.75) * alpha;
       ctx.setLineDash([5, 4]);
       ctx.lineWidth = 2;
       ctx.strokeStyle = o.color;
@@ -252,7 +252,7 @@ function drawObject(ctx: CanvasRenderingContext2D, o: MapObject, player: boolean
       ctx.shadowBlur = (4 + lift * 0.9) * scale;
       ctx.shadowOffsetX = lift * 0.7 * scale;
       ctx.shadowOffsetY = lift * scale;
-      ctx.globalAlpha = !player && o.hidden ? 0.55 : 1;
+      ctx.globalAlpha = (!player && o.hidden ? 0.55 : 1) * alpha;
       if (img && texture) drawObjectTexture(ctx, img, texture, X + 2, Y + 2, W - 4, H - 4);
       else {
         ctx.fillStyle = o.color;
@@ -689,32 +689,40 @@ export function render(
   // 物件（矮的先画）、触发区
   const byHeight = (a: { height: number }, b: { height: number }) => a.height - b.height;
   const labelSets: { objects: MapObject[]; fog?: number; textureOf: (ob: MapObject) => TextureSpec | undefined }[] = [];
-  // 假俯视下挡在棋子前面、且脚底更靠前的物件：最后画、半透明，棋子保持不透明。
-  const deferred: { ob: MapObject; fog: number | undefined; textureOf: (ob: MapObject) => TextureSpec | undefined }[] = [];
+  // 3/4 视图：物件和墙收进同一个按脚底排序的队列。淡出只改 alpha，不改绘制次序——
+  // 否则「要不要淡出」会变成图层，深度顺序被打乱。
+  const items: { base: number; fade: boolean; draw: (alpha: number) => void }[] = [];
   const occludesToken = (ob: MapObject) => {
-    if (!tokenBoxes.length) return false;
+    if (!tokenBoxes.length || !isVolume(ob)) return false;
     const g = volumeGeom(ob), top = g.base - g.wallH - g.topH;
     for (const b of tokenBoxes) {
       if (g.L < b.R && g.R > b.L && top < b.bottom && g.base > b.top && g.base > b.base) return true;
     }
     return false;
   };
-  const drawObjects = (objects: MapObject[], fog: number | undefined, textureOf: (ob: MapObject) => TextureSpec | undefined) => {
+  const drawOne = (ob: MapObject, tex: TextureSpec | undefined, fog: number | undefined, alpha: number) => {
+    if (player && ob.hidden) return; // 上游也过滤；这里再挡一道，别依赖调用方
     if (fog) { ctx.save(); ctx.clip(cellsPath(map, x0, y0, x1, y1, fog)); }
+    // 有贴图的物件仍走平面画法（贴图是俯视图，正面/顶面还没分家，见素材规范），
+    // 守住「有图不画底色」「ghost 只画虚线」的老契约；但它照样参与排序和淡出。
+    if (threeQ && !tex && isVolume(ob)) drawVolumeObject(ctx, ob, player, view.zoom, alpha, undefined, imageOf);
+    else drawObject(ctx, ob, player, view.zoom, view.zoom * dpr, false, false, tex, imageOf, alpha);
+    if (fog) ctx.restore();
+  };
+  const drawObjects = (objects: MapObject[], fog: number | undefined, textureOf: (ob: MapObject) => TextureSpec | undefined, fadeForTokens = true) => {
     if (!threeQ) {
+      if (fog) { ctx.save(); ctx.clip(cellsPath(map, x0, y0, x1, y1, fog)); }
       objects.sort(byHeight).forEach(ob => drawObject(ctx, ob, player, view.zoom, view.zoom * dpr, false, false, textureOf(ob), imageOf));
+      if (fog) ctx.restore();
     } else {
-      const order = [...objects].sort((a, b) => volumeGeom(a).base - volumeGeom(b).base);
-      for (const ob of order) {
-        const tex = textureOf(ob);
-        // 有贴图的物件先保持平面画法：贴图是俯视图，正面/顶面还没分家（见素材规范）。
-        // 这条也守住了「有图不画底色」「ghost 只画虚线」的老契约。
-        if (tex) { drawObject(ctx, ob, player, view.zoom, view.zoom * dpr, false, false, tex, imageOf); continue; }
-        if (occludesToken(ob)) deferred.push({ ob, fog, textureOf });
-        else drawVolumeObject(ctx, ob, player, view.zoom, 1, undefined, imageOf);
+      for (const ob of objects) {
+        items.push({
+          base: volumeGeom(ob).base,
+          fade: fadeForTokens && occludesToken(ob),
+          draw: (alpha) => drawOne(ob, textureOf(ob), fog, alpha),
+        });
       }
     }
-    if (fog) ctx.restore();
     labelSets.push({ objects, fog, textureOf });
   };
   const liveTextureOf = (ob: MapObject) => objectTextures.get(ob.id);
@@ -730,42 +738,41 @@ export function render(
       for (let y = ob.y; y < ob.y + ob.h; y++) for (let x = ob.x; x < ob.x + ob.w; x++)
         if (fogAt(map, map, x + .5, y + .5) === 2) return true;
       return false;
-    }), 2, memoryTextureOf);
+    }), 2, memoryTextureOf, false);
   }
   if (!player) map.objects.filter(ob => objectEnabled(map, ob) && ob.kind === 'zone').forEach(ob => drawZone(ctx, ob,
     o.selection?.type === 'object' && o.selection.id === ob.id || o.tool === 'zone', view.zoom));
 
   // 建筑层：使用碰撞的实际矩形尺寸；玩家只画可见裁片与历史。
   type Frag = import('../core/types').ArchitectureFragment;
-  const wallDeferred: Frag[] = [];
   const occludesWall = (r: Frag) => {
-    if (!tokenBoxes.length) return false;
+    if (!tokenBoxes.length || r.material === 'opening') return false; // 门洞只画地面虚线，没有立面可挡
     const L = r.x * CS, R = (r.x + r.w) * CS, base = (r.y + r.h) * CS;
     const top = base - WALL_CELLS * CS - r.h * CS * VIEW_SIN;
     return tokenBoxes.some(b => L < b.R && R > b.L && top < b.bottom && base > b.top && base > b.base);
   };
-  const drawArchitecture = (fragments: Frag[], fadeForTokens: boolean) => {
-    if (!threeQ) {
-      for (const r of fragments) {
-        ctx.fillStyle = r.material === 'glass' ? '#70c6dd' : r.material === 'door' ? '#966c41' : '#41434a';
-        ctx.strokeStyle = r.material === 'glass' ? '#c1f3ff' : '#14171c'; ctx.lineWidth = .65 / view.zoom;
-        if (r.material === 'opening') { ctx.strokeStyle = '#a98c62'; ctx.setLineDash([2, 2]); ctx.strokeRect(r.x * CS, r.y * CS, r.w * CS, r.h * CS); ctx.setLineDash([]); }
-        else { ctx.fillRect(r.x * CS, r.y * CS, r.w * CS, r.h * CS); ctx.strokeRect(r.x * CS, r.y * CS, r.w * CS, r.h * CS); }
-      }
-      return;
-    }
-    // 假俯视：墙也按脚底排，挡在棋子前的那一段延后淡出
-    const sorted = [...fragments].sort((a, b) => (a.y + a.h) - (b.y + b.h));
-    for (const r of sorted) {
-      if (fadeForTokens && occludesWall(r)) wallDeferred.push(r);
-      else drawWallFragment(ctx, r, view.zoom, 1);
+  const drawArchitectureFlat = (fragments: Frag[]) => {
+    for (const r of fragments) {
+      ctx.fillStyle = r.material === 'glass' ? '#70c6dd' : r.material === 'door' ? '#966c41' : '#41434a';
+      ctx.strokeStyle = r.material === 'glass' ? '#c1f3ff' : '#14171c'; ctx.lineWidth = .65 / view.zoom;
+      if (r.material === 'opening') { ctx.strokeStyle = '#a98c62'; ctx.setLineDash([2, 2]); ctx.strokeRect(r.x * CS, r.y * CS, r.w * CS, r.h * CS); ctx.setLineDash([]); }
+      else { ctx.fillRect(r.x * CS, r.y * CS, r.w * CS, r.h * CS); ctx.strokeRect(r.x * CS, r.y * CS, r.w * CS, r.h * CS); }
     }
   };
-  if (!player) drawArchitecture(visibleArchitectureGeometry(map), true);
-  else {
-    drawArchitecture(clipArchitecture(map, map, 2, map.seen.architecture ?? []), false);
-    drawArchitecture((map.architecture || map.objects.some(isArchitectureObject)) ? clipArchitecture(map, map) : clipArchitecture(map, map, 1, map.architectureFragments ?? []), true);
-  }
+  const wallSets: [Frag[], boolean][] = !player
+    ? [[visibleArchitectureGeometry(map), true]]
+    : [
+        [clipArchitecture(map, map, 2, map.seen.architecture ?? []), false],
+        [(map.architecture || map.objects.some(isArchitectureObject)) ? clipArchitecture(map, map) : clipArchitecture(map, map, 1, map.architectureFragments ?? []), true],
+      ];
+  if (threeQ) {
+    for (const [fragments, fade] of wallSets) for (const r of fragments) items.push({
+      base: (r.y + r.h) * CS, fade: fade && occludesWall(r),
+      draw: (alpha) => drawWallFragment(ctx, r, view.zoom, alpha),
+    });
+    items.sort((a, b) => a.base - b.base);
+    for (const it of items) it.draw(it.fade ? 0.35 : 1);
+  } else for (const [fragments] of wallSets) drawArchitectureFlat(fragments);
 
   // 连接点
   for (const c of world.connections) {
@@ -812,14 +819,6 @@ export function render(
     }
     if (fog) ctx.restore();
   }
-
-  // 挡在棋子前面的物件：先画、半透明，棋子再画上去保持不透明
-  for (const d of deferred) {
-    if (d.fog) { ctx.save(); ctx.clip(cellsPath(map, x0, y0, x1, y1, d.fog)); }
-    drawVolumeObject(ctx, d.ob, player, view.zoom, 0.35, d.textureOf(d.ob), imageOf);
-    if (d.fog) ctx.restore();
-  }
-  for (const r of wallDeferred) drawWallFragment(ctx, r, view.zoom, 0.35);
 
   // 棋子：假俯视按脚底 y 排，近的压远的
   const tokensInOrder = threeQ
