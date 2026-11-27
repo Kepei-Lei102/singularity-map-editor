@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { CS } from '../core/util';
 import { setUI, useWorld } from '../core/store';
 import { clearObjectTexture, setMapWallSkin, setObjectArtHeight, setObjectFrontTexture, setObjectTexture } from '../runtime/actions';
 import { useBlobUrl } from '../runtime/media';
-import { textureImage } from '../scene/texture';
+import { subscribeTexture, textureImage, textureRevision } from '../scene/texture';
 import { drawVolumeObject, drawWallFragment, isVolume, volumeGeom } from '../scene/volume';
 import { drawObject } from '../scene/render';
 import { isArchitectureObject } from '../scene/architecture';
@@ -38,6 +38,8 @@ export function ArtStudio({ map }: { map: GameMap }) {
   const group = obj ? map.groups?.find((g) => g.objectId === obj.id) : undefined;
   const tex = group?.texture;
   const images = world.media.filter((m) => m.mime.startsWith('image/'));
+  // 图片是异步解码的：解码完成会推进 revision，预览靠它重画一次。
+  const texRev = useSyncExternalStore(subscribeTexture, textureRevision);
 
   const choose = (mediaId: string) => {
     if (pick === 'wall') { setMapWallSkin(map.id, { mediaId }); setPick(null); return; }
@@ -77,7 +79,7 @@ export function ArtStudio({ map }: { map: GameMap }) {
       </aside>
 
       <div className="art-center">
-        {wallMode ? <WallShowcase skin={map.wallSkin} /> : obj ? <div className="art-showcase"><Showcase obj={obj} tex={tex} /></div> : <div className="hint">选一件物件</div>}
+        {wallMode ? <WallShowcase skin={map.wallSkin} rev={texRev} /> : obj ? <div className="art-showcase"><Showcase obj={obj} tex={tex} rev={texRev} /></div> : <div className="hint">选一件物件</div>}
         <div className="art-note">
           {wallMode
             ? '一段墙的预览。左右端头按像素裁切，中段横向拉伸——墙再长，端头的花纹也不会变形。'
@@ -193,20 +195,20 @@ function WallSlots({ map, pick, setPick, images, choose, world }: {
   );
 }
 
-function WallShowcase({ skin }: { skin?: WallSkin }) {
+function WallShowcase({ skin, rev }: { skin?: WallSkin; rev: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current; if (!canvas) return;
     const dpr = window.devicePixelRatio || 1;
-    const W = 640, H = 300;
+    const W = 640, H = 420;
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
     const ctx = canvas.getContext('2d'); if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     checker(ctx, W, H);
     const frag: ArchitectureFragment = { x: 0, y: 3, w: 6, h: 1, material: 'wall' };
-    const scale = 3;
+    const scale = 2.6;
     ctx.save();
-    ctx.translate(70, 30);
+    ctx.translate(70, 40);
     ctx.scale(scale, scale);
     drawWallFragment(ctx, frag, scale, 1, skin, (id) => textureImage(id));
     ctx.restore();
@@ -215,11 +217,11 @@ function WallShowcase({ skin }: { skin?: WallSkin }) {
       ctx.font = '13px system-ui, sans-serif';
       ctx.fillText('还没有墙皮：这是现在的色块墙', 24, H - 18);
     }
-  }, [skin?.mediaId, skin?.cap, skin?.height]);
+  }, [skin?.mediaId, skin?.cap, skin?.height, rev]);
   return <div className="art-prev art-prev-wide"><div className="art-prev-label">墙立面（6 格长）</div><canvas ref={ref} /></div>;
 }
 
-function Showcase({ obj, tex }: { obj: MapObject; tex?: { mediaId: string; fit?: TextureFit; opacity?: number; frontMediaId?: string } }) {
+function Showcase({ obj, tex, rev }: { obj: MapObject; tex?: { mediaId: string; fit?: TextureFit; opacity?: number; frontMediaId?: string }; rev: number }) {
   const flatRef = useRef<HTMLCanvasElement>(null);
   const volRef = useRef<HTMLCanvasElement>(null);
 
@@ -271,7 +273,7 @@ function Showcase({ obj, tex }: { obj: MapObject; tex?: { mediaId: string; fit?:
       drawVolumeObject(ctx, obj, false, scale, 1, tex, imageOf);
       ctx.restore();
     });
-  }, [obj, tex?.mediaId, tex?.frontMediaId, tex?.fit, obj.artHeight, obj.height, obj.w, obj.h]);
+  }, [obj, tex?.mediaId, tex?.frontMediaId, tex?.fit, obj.artHeight, obj.height, obj.w, obj.h, rev]);
 
   return (
     <>
