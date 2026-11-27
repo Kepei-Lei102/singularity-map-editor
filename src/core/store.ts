@@ -516,6 +516,8 @@ export interface UIState {
   showFogInEdit: boolean;
   showNumbers: boolean;
   showRulers: boolean;
+  /** 假俯视（3/4 体积）：不写就按模式（带团/玩家开、编辑/备团关）；写了就是显式覆盖。 */
+  show3q?: boolean;
   fine: boolean; // 小格画笔：落点按 1/3 格吸附
   showSubgrid: boolean;
   toast: string | null;
@@ -559,6 +561,12 @@ let ui: UIState = {
   cast: null,
   showNumbers: false,
   showRulers: true,
+  show3q: (() => {
+    try {
+      const v = localStorage.getItem('ts-map-show-3q');
+      return v === null ? undefined : v === 'true';
+    } catch { return undefined; }
+  })(),
   showSubgrid: (() => { try { return localStorage.getItem('ts-map-show-subgrid') === 'true'; } catch { return false; } })(),
   toast: null,
   privateNote: null,
@@ -569,6 +577,10 @@ export const getUI = () => ui;
 export function setUI(patch: Partial<UIState> | ((s: UIState) => Partial<UIState>)) {
   ui = { ...ui, ...(typeof patch === 'function' ? patch(ui) : patch) };
   try { localStorage.setItem('ts-map-show-subgrid', String(ui.showSubgrid)); } catch { /* 显示偏好存不了时仍可使用 */ }
+  try {
+    if (ui.show3q === undefined) localStorage.removeItem('ts-map-show-3q');
+    else localStorage.setItem('ts-map-show-3q', String(ui.show3q));
+  } catch { /* 同上 */ }
   uiListeners.forEach((l) => l());
 }
 const uiSubscribe = (l: () => void) => {
@@ -586,6 +598,9 @@ export function toast(msg: string) {
 
 // 权限：每一级默认只能改自己这一级，上一级只读；unlock 一键放开。
 export const canEditMap = (s: UIState) => s.mode === 'edit' || s.unlock;
+/** 假俯视此刻开不开：显式覆盖优先，否则带团/玩家开、编辑/备团关。 */
+export const threeQEnabled = (s: UIState) => s.show3q ?? (s.mode === 'run');
+
 export const canEditLines = (s: UIState) => s.mode === 'prep' || (s.mode === 'run' && s.unlock);
 
 export function beginSandbox() {

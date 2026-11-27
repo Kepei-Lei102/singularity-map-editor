@@ -146,13 +146,14 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
         numbers: mode === 'player' ? playerNumbers : ui.showNumbers, rulers: mode === 'player' ? true : ui.showRulers,
         subgrid: ui.showSubgrid,
         fineEdit: ui.fine,
+        style: ui.show3q === undefined ? undefined : ui.show3q ? '3q' : 'flat',
       });
     };
     frame = requestAnimationFrame(draw);
     return () => { if (frame) cancelAnimationFrame(frame); };
   }, [
     map, view, size.w, size.h, mode, preview, hover,
-    ui.selection, brushDep, ui.tool, ui.pendingConn, ui.showFogInEdit, ui.showNumbers, ui.showRulers, ui.showSubgrid, ui.fine,
+    ui.selection, brushDep, ui.tool, ui.pendingConn, ui.showFogInEdit, ui.showNumbers, ui.showRulers, ui.showSubgrid, ui.fine, ui.show3q,
     viewer, playerNumbers, texTick, tick, marks,
     world.terrains, world.materials, world.party, world.labels, world.connections, world.npcs,
     world.viewerId, world.visionMode, world.visionGroups,

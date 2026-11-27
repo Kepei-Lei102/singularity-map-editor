@@ -15,12 +15,15 @@ import { CS, colName, distToRect, gridDist } from '../core/util';
 import { CLEAR_BANDS, visibleMarks } from './perception';
 import { viewerOf, visionOf } from './sight';
 import { textureImage } from './texture';
+import { drawVolumeObject, tokenDepthScale, volumeGeom } from './volume';
 
 export type Mode = 'edit' | 'prep' | 'run' | 'player';
 export interface Rect { x: number; y: number; w: number; h: number }
 
 export interface RenderOpts {
   mode: Mode;
+  /** 画法：flat = 平面（现在）；3q = 假俯视。不写就按模式：带团/玩家视角用假俯视。 */
+  style?: 'flat' | '3q';
   selection: Selection;
   preview: Rect | null;
   hover: { x: number; y: number } | null;
@@ -514,7 +517,9 @@ export function render(
   ctx.translate(view.panX, view.panY);
   ctx.scale(view.zoom, view.zoom);
 
-  const W = map.width, H = map.height;
+  const W = map.width, H = map.height, mapH = map.height;
+  // 编辑/备团保持平面（好画好点）；带团和玩家视角走假俯视。显式 style 优先。
+  const threeQ = o.style ? o.style === '3q' : (o.mode === 'run' || o.mode === 'player');
   const x0 = Math.max(0, Math.floor(-view.panX / view.zoom / CS));
   const y0 = Math.max(0, Math.floor(-view.panY / view.zoom / CS));
   const x1 = Math.min(W - 1, Math.ceil((cw - view.panX) / view.zoom / CS));
@@ -668,12 +673,47 @@ export function render(
       }
   }
 
+  // 棋子是「脏」的吗：可见的棋子先算屏幕盒，物件画之前用它判断遮挡淡出。
+  const tokenShown = (t: Token) => !player
+    || (!!t.pcId && !!o.viewer && visionMembers(world, o.viewer).includes(t.pcId))
+    || t.pcId === world.viewerId
+    || fogAt(map, map, tokenPosition(t).x, tokenPosition(t).y) === 1;
+  const tokenBoxes: { L: number; R: number; top: number; bottom: number; base: number }[] = [];
+  if (threeQ) for (const t of map.tokens) {
+    if (!tokenShown(t)) continue;
+    const pos = tokenPosition(t), cx = pos.x * CS, cy = pos.y * CS;
+    const r = CS * 0.38 * tokenDepthScale(pos.y, mapH);
+    tokenBoxes.push({ L: cx - r * 1.05, R: cx + r * 1.05, top: cy - r * 1.6, bottom: cy + 3, base: cy });
+  }
+
   // 物件（矮的先画）、触发区
   const byHeight = (a: { height: number }, b: { height: number }) => a.height - b.height;
   const labelSets: { objects: MapObject[]; fog?: number; textureOf: (ob: MapObject) => TextureSpec | undefined }[] = [];
+  // 假俯视下挡在棋子前面、且脚底更靠前的物件：最后画、半透明，棋子保持不透明。
+  const deferred: { ob: MapObject; fog: number | undefined; textureOf: (ob: MapObject) => TextureSpec | undefined }[] = [];
+  const occludesToken = (ob: MapObject) => {
+    if (!tokenBoxes.length) return false;
+    const g = volumeGeom(ob), top = g.base - g.wallH - g.topH;
+    for (const b of tokenBoxes) {
+      if (g.L < b.R && g.R > b.L && top < b.bottom && g.base > b.top && g.base > b.base) return true;
+    }
+    return false;
+  };
   const drawObjects = (objects: MapObject[], fog: number | undefined, textureOf: (ob: MapObject) => TextureSpec | undefined) => {
     if (fog) { ctx.save(); ctx.clip(cellsPath(map, x0, y0, x1, y1, fog)); }
-    objects.sort(byHeight).forEach(ob => drawObject(ctx, ob, player, view.zoom, view.zoom * dpr, false, false, textureOf(ob), imageOf));
+    if (!threeQ) {
+      objects.sort(byHeight).forEach(ob => drawObject(ctx, ob, player, view.zoom, view.zoom * dpr, false, false, textureOf(ob), imageOf));
+    } else {
+      const order = [...objects].sort((a, b) => volumeGeom(a).base - volumeGeom(b).base);
+      for (const ob of order) {
+        const tex = textureOf(ob);
+        // 有贴图的物件先保持平面画法：贴图是俯视图，正面/顶面还没分家（见素材规范）。
+        // 这条也守住了「有图不画底色」「ghost 只画虚线」的老契约。
+        if (tex) { drawObject(ctx, ob, player, view.zoom, view.zoom * dpr, false, false, tex, imageOf); continue; }
+        if (occludesToken(ob)) deferred.push({ ob, fog, textureOf });
+        else drawVolumeObject(ctx, ob, player, view.zoom, 1, undefined, imageOf);
+      }
+    }
     if (fog) ctx.restore();
     labelSets.push({ objects, fog, textureOf });
   };
@@ -753,8 +793,11 @@ export function render(
     if (fog) ctx.restore();
   }
 
-  // 棋子
-  for (const t of map.tokens) {
+  // 棋子：假俯视按脚底 y 排，近的压远的
+  const tokensInOrder = threeQ
+    ? [...map.tokens].sort((a, b) => tokenPosition(a).y - tokenPosition(b).y)
+    : map.tokens;
+  for (const t of tokensInOrder) {
     if (player && !(t.pcId && o.viewer && visionMembers(world, o.viewer).includes(t.pcId)) && t.pcId !== world.viewerId && fogAt(map, map, tokenPosition(t).x, tokenPosition(t).y) !== 1) continue;
     const pos = tokenPosition(t), cx = pos.x * CS, cy = pos.y * CS;
     if (t.corpse) {
@@ -776,6 +819,32 @@ export function render(
       ctx.lineWidth = 2;
       ctx.stroke();
       ctx.restore();
+      continue;
+    }
+    if (threeQ) {
+      // 立起来：脚在地上，圆盘抬高；半径按 Y 缩放（只缩棋子）
+      const s = tokenDepthScale(pos.y, mapH), r = CS * 0.38 * s;
+      const standY = cy - r * 0.55;
+      ctx.save();
+      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      ctx.beginPath();
+      ctx.ellipse(cx + 1, cy, r * 1.05, Math.max(2.5, r * 0.42), 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      ctx.beginPath();
+      ctx.arc(cx, standY, r, 0, Math.PI * 2);
+      ctx.fillStyle = t.color;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#fff';
+      ctx.stroke();
+      ctx.fillStyle = textColor(t.color);
+      ctx.font = `700 ${Math.max(9, Math.round(13 * s))}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(tokenGlyph(t.name), cx, standY + 1);
+      ctx.textAlign = 'start';
+      ctx.textBaseline = 'alphabetic';
       continue;
     }
     ctx.beginPath();
@@ -822,6 +891,13 @@ export function render(
       ctx.textBaseline = 'alphabetic';
       ctx.globalAlpha = 1;
     }
+  }
+
+  // 挡在棋子前面的物件：画在棋子上层但半透明，人物清晰、房子透出地面
+  for (const d of deferred) {
+    if (d.fog) { ctx.save(); ctx.clip(cellsPath(map, x0, y0, x1, y1, d.fog)); }
+    drawVolumeObject(ctx, d.ob, player, view.zoom, 0.35, d.textureOf(d.ob), imageOf);
+    if (d.fog) ctx.restore();
   }
 
   // 迷雾
