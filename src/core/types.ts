@@ -227,6 +227,15 @@ export interface Architecture { walls: Wall[]; doors: ArchitectureDoor[] }
 /** 已裁切的可见几何，坐标单位为主格；不带原墙端点/隐藏门状态。 */
 export interface ArchitectureFragment { x: number; y: number; w: number; h: number; material: 'wall' | 'glass' | 'door' | 'opening' }
 
+/** 棋子立绘：正/背/侧三张，朝西用侧面镜像。锚点＝脚底中心。 */
+export interface TokenArt {
+  down?: Id;
+  up?: Id;
+  side?: Id;
+  /** 画出来多高，格；默认 2。 */
+  height?: number;
+}
+
 export interface Token {
   id: Id;
   pcId: Id | null;
@@ -237,6 +246,8 @@ export interface Token {
   subcell?: Point; // 绝对子格单元索引，其中心是人物位置；x/y 仍为所属主格
   status?: TokenStatus;
   facing?: Facing; // 不填＝全向
+  /** 立绘；没有就还是圆盘。 */
+  art?: TokenArt;
   /** 这个人死了，棋子在图上是一具尸体：不能行动、不能被治疗，但队友能搬。 */
   corpse?: boolean;
   stance?: Stance; // 不填＝站

@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { CS } from '../core/util';
 import { setUI, useWorld } from '../core/store';
-import { clearObjectTexture, setMapWallSkin, setObjectArtHeight, setObjectFrontTexture, setObjectTexture } from '../runtime/actions';
+import { clearObjectTexture, setMapWallSkin, setObjectArtHeight, setObjectFrontTexture, setObjectTexture, setTokenArt } from '../runtime/actions';
 import { useBlobUrl } from '../runtime/media';
 import { subscribeTexture, textureImage, textureRevision } from '../scene/texture';
 import { drawVolumeObject, drawWallFragment, isVolume, volumeGeom } from '../scene/volume';
 import { drawObject } from '../scene/render';
 import { isArchitectureObject } from '../scene/architecture';
-import type { ArchitectureFragment, GameMap, MapObject, TextureFit, WallSkin } from '../core/types';
+import type { ArchitectureFragment, GameMap, MapObject, TextureFit, Token, WallSkin } from '../core/types';
 
 /** 美术台：物件配外观（顶视图 + 立面图 + 立面高），整张图配墙皮。左挑、中看、右填槽。 */
 
 const WALL_ROW = '__wall__';
+const TOKEN_PREFIX = '__tok__:';
+type PickSlot = 'top' | 'front' | 'wall' | 'tok-down' | 'tok-up' | 'tok-side';
 
 function Thumb({ id }: { id: string }) {
   const url = useBlobUrl(id);
@@ -32,9 +34,11 @@ export function ArtStudio({ map }: { map: GameMap }) {
   const world = useWorld();
   const objects = map.objects.filter((o) => o.kind === 'object' && !isArchitectureObject(o));
   const [selId, setSelId] = useState<string | null>(null);
-  const [pick, setPick] = useState<'top' | 'front' | 'wall' | null>(null);
+  const [pick, setPick] = useState<PickSlot | null>(null);
   const wallMode = selId === WALL_ROW;
-  const obj = wallMode ? null : objects.find((o) => o.id === selId) ?? objects[0] ?? null;
+  const tokenId = selId?.startsWith(TOKEN_PREFIX) ? selId.slice(TOKEN_PREFIX.length) : null;
+  const token = tokenId ? map.tokens.find((t) => t.id === tokenId) ?? null : null;
+  const obj = wallMode || token ? null : objects.find((o) => o.id === selId) ?? objects[0] ?? null;
   const group = obj ? map.groups?.find((g) => g.objectId === obj.id) : undefined;
   const tex = group?.texture;
   const images = world.media.filter((m) => m.mime.startsWith('image/'));
@@ -43,6 +47,12 @@ export function ArtStudio({ map }: { map: GameMap }) {
 
   const choose = (mediaId: string) => {
     if (pick === 'wall') { setMapWallSkin(map.id, { mediaId }); setPick(null); return; }
+    if (pick?.startsWith('tok-') && token) {
+      const dir = pick === 'tok-down' ? 'down' : pick === 'tok-up' ? 'up' : 'side';
+      setTokenArt(map.id, token.id, { [dir]: mediaId });
+      setPick(null);
+      return;
+    }
     if (!obj || !pick) return;
     if (pick === 'top') setObjectTexture(map.id, obj.id, mediaId, tex?.fit ?? 'fill');
     else setObjectFrontTexture(map.id, obj.id, mediaId);
@@ -62,6 +72,17 @@ export function ArtStudio({ map }: { map: GameMap }) {
           <span className="art-row-name">🧱 墙面（整张图）</span>
           <span className="art-row-tags">{map.wallSkin ? <span className="tag">皮</span> : null}</span>
         </button>
+        {map.tokens.map((t) => (
+          <button key={t.id} className={`art-row ${token?.id === t.id ? 'on' : ''}`} onClick={() => { setSelId(TOKEN_PREFIX + t.id); setPick(null); }}>
+            <span className="art-row-name">🧍 {t.name}</span>
+            <span className="art-row-tags">
+              {t.art?.down && <span className="tag">正</span>}
+              {t.art?.up && <span className="tag">背</span>}
+              {t.art?.side && <span className="tag tag-front">侧</span>}
+              {t.art?.height ? <span className="muted">{t.art.height}格</span> : null}
+            </span>
+          </button>
+        ))}
         {objects.map((o) => {
           const g = map.groups?.find((x) => x.objectId === o.id);
           return (
@@ -79,10 +100,14 @@ export function ArtStudio({ map }: { map: GameMap }) {
       </aside>
 
       <div className="art-center">
-        {wallMode ? <WallShowcase skin={map.wallSkin} rev={texRev} /> : obj ? <div className="art-showcase"><Showcase obj={obj} tex={tex} rev={texRev} /></div> : <div className="hint">选一件物件</div>}
+        {wallMode ? <WallShowcase skin={map.wallSkin} rev={texRev} />
+          : token ? <TokenShowcase token={token} rev={texRev} />
+          : obj ? <div className="art-showcase"><Showcase obj={obj} tex={tex} rev={texRev} /></div>
+          : <div className="hint">选一件物件</div>}
         <div className="art-note">
           {wallMode
             ? '一段墙的预览。左右端头按像素裁切，中段横向拉伸——墙再长，端头的花纹也不会变形。'
+            : token ? '脚底就是锚点：立绘底边对在脚印中心，高度按格算，朝西用侧面镜像。'
             : '左边是平面（对照），右边是假俯视，两张用同一个缩放。横向宽度两边必须一样——这就是「横向锁死脚印」。'}
         </div>
       </div>
@@ -90,6 +115,8 @@ export function ArtStudio({ map }: { map: GameMap }) {
       <aside className="art-slots">
         {wallMode ? (
           <WallSlots map={map} pick={pick} setPick={setPick} images={images} choose={choose} world={world} />
+        ) : token ? (
+          <TokenSlots map={map} token={token} pick={pick} setPick={setPick} images={images} choose={choose} world={world} />
         ) : obj && (
           <>
             <h3 className="art-title">{obj.icon} {obj.name}</h3>
@@ -126,7 +153,7 @@ export function ArtStudio({ map }: { map: GameMap }) {
               <div className="hint">物理高度 {obj.height}m。画出来多高由这里定，和物理高度脱钩，上限 6 格。</div>
             </div>
 
-            {pick && pick !== 'wall' && (
+            {pick && pick !== 'wall' && !pick.startsWith('tok-') && (
               <div className="art-picker">
                 <div className="art-slot-head">从媒体库选{pick === 'top' ? '顶视图' : '立面图'}</div>
                 {images.length === 0 && <div className="hint">媒体库里还没有图片。去「媒体库」标签上传。</div>}
@@ -145,8 +172,8 @@ export function ArtStudio({ map }: { map: GameMap }) {
 }
 
 function WallSlots({ map, pick, setPick, images, choose, world }: {
-  map: GameMap; pick: 'top' | 'front' | 'wall' | null;
-  setPick: (v: 'top' | 'front' | 'wall' | null) => void;
+  map: GameMap; pick: PickSlot | null;
+  setPick: (v: PickSlot | null) => void;
   images: { id: string; name: string }[];
   choose: (id: string) => void;
   world: { media: { id: string; name: string }[] };
@@ -193,6 +220,101 @@ function WallSlots({ map, pick, setPick, images, choose, world }: {
       )}
     </>
   );
+}
+
+function TokenSlots({ map, token, pick, setPick, images, choose, world }: {
+  map: GameMap; token: Token; pick: PickSlot | null;
+  setPick: (v: PickSlot | null) => void;
+  images: { id: string; name: string }[];
+  choose: (id: string) => void;
+  world: { media: { id: string; name: string }[] };
+}) {
+  const art = token.art;
+  const nameOf = (id?: string) => id ? (world.media.find((m) => m.id === id)?.name ?? id) : '未设置';
+  const slot = (key: 'down' | 'up' | 'side', label: string, hint: string) => (
+    <div className="art-slot">
+      <div className="art-slot-head">{label}<span className="muted">{nameOf(art?.[key])}</span></div>
+      <div className="inline">
+        <button className="small" onClick={() => setPick(pick === `tok-${key}` ? null : (`tok-${key}` as PickSlot))}>选图</button>
+        {art?.[key] && <button className="danger small" onClick={() => setTokenArt(map.id, token.id, { [key]: null })}>摘掉</button>}
+      </div>
+      <div className="hint">{hint}</div>
+    </div>
+  );
+  return (
+    <>
+      <h3 className="art-title">🧍 {token.name}</h3>
+      {slot('down', '正面（朝南）', '面对镜头。没有它，朝南也退回圆盘。')}
+      {slot('up', '背面（朝北）', '背对镜头。')}
+      {slot('side', '侧面（东/西）', '只画朝东一张，朝西自动水平镜像。')}
+      <div className="art-slot">
+        <div className="art-slot-head">画出来多高（格）</div>
+        <input className="art-num" type="number" step="0.1" min="0.5" max="6"
+          value={art?.height ?? 2}
+          onChange={(e) => setTokenArt(map.id, token.id, { height: Number(e.target.value) })} />
+        <div className="hint">脚底锚点不动。默认 2 格，和人物身高无关。</div>
+      </div>
+      {pick?.startsWith('tok-') && (
+        <div className="art-picker">
+          <div className="art-slot-head">从媒体库选立绘</div>
+          {images.length === 0 && <div className="hint">媒体库里还没有图片。去「媒体库」标签上传。</div>}
+          <div className="art-media-grid">
+            {images.map((m) => (
+              <button key={m.id} className="art-media" title={m.name} onClick={() => choose(m.id)}><Thumb id={m.id} /></button>
+            ))}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function TokenShowcase({ token, rev }: { token: Token; rev: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = ref.current; if (!canvas) return;
+    const dpr = window.devicePixelRatio || 1;
+    const W = 320, H = 340;
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    const ctx = canvas.getContext('2d'); if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    checker(ctx, W, H);
+    const feetY = H - 50;
+    // 脚底标记
+    ctx.strokeStyle = 'rgba(255,209,102,.5)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.ellipse(W / 2, feetY, 28, 9, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+    const art = token.art;
+    const scale = 3;
+    const h = Math.min(6, art?.height ?? 2) * CS * scale;
+    const dirs: ['down' | 'up' | 'side', string][] = [['down', '正'], ['up', '背'], ['side', '侧']];
+    const shown = dirs.filter(([k]) => art?.[k]);
+    if (shown.length === 0) {
+      ctx.fillStyle = '#8d8a82';
+      ctx.font = '13px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('还没有立绘：现在画的是圆盘', W / 2, H - 70);
+      return;
+    }
+    // 有几张就并排几张，方便看三面是否同一套
+    const slotW = W / shown.length;
+    shown.forEach(([k, label], i) => {
+      const img = textureImage(art![k]!);
+      const cx = slotW * i + slotW / 2;
+      const iw = img?.naturalWidth ?? 0, ih = img?.naturalHeight ?? 0;
+      if (iw && ih) {
+        const w = (h * iw) / ih;
+        ctx.drawImage(img!, cx - w / 2, feetY - h, w, h);
+      }
+      ctx.fillStyle = '#8d8a82';
+      ctx.font = '11px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, cx, H - 14);
+    });
+  }, [token, token.art?.down, token.art?.up, token.art?.side, token.art?.height, rev]);
+  return <div className="art-prev"><div className="art-prev-label">立绘（脚底锚点）</div><canvas ref={ref} /></div>;
 }
 
 function WallShowcase({ skin, rev }: { skin?: WallSkin; rev: number }) {

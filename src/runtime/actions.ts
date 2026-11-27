@@ -1538,6 +1538,25 @@ export function setObjectTexture(mapId: string, objectId: string, mediaId: strin
   return id;
 }
 
+/** 给棋子配立绘。patch 只改传进来的那几项；三项都空了就整个删掉。 */
+export function setTokenArt(mapId: string, tokenId: string, patch: Partial<{ down: string | null; up: string | null; side: string | null; height: number }>) {
+  update((d) => {
+    const t = findMap(d, mapId)?.tokens.find((x) => x.id === tokenId);
+    if (!t) return;
+    const next = { ...(t.art ?? {}) };
+    for (const k of ['down', 'up', 'side'] as const) {
+      if (patch[k] === null) delete next[k];
+      else if (typeof patch[k] === 'string') next[k] = patch[k] as string;
+    }
+    if (patch.height !== undefined) {
+      const v = Math.max(0.5, Math.min(6, Math.round(patch.height * 100) / 100));
+      next.height = v;
+    }
+    if (!next.down && !next.up && !next.side && next.height === undefined) delete t.art;
+    else t.art = next;
+  });
+}
+
 /** 整张图共用一张墙皮。传 null 摘掉（回到色块墙）。 */
 export function setMapWallSkin(mapId: string, skin: { mediaId: string | null; cap?: number; height?: number }) {
   update((d) => {

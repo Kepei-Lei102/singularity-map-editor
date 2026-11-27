@@ -828,6 +828,36 @@ export function render(
     if (fog) ctx.restore();
   }
 
+
+/** 棋子立绘：脚底锚在 (cx, cy)，朝西用侧面镜像。没有图就返回 false，退回圆盘。 */
+function drawTokenArt(
+  ctx: CanvasRenderingContext2D, t: Token, cx: number, cy: number, s: number,
+  imageOf: (id: string) => CanvasImageSource | null,
+): boolean {
+  const a = t.art;
+  if (!a) return false;
+  const dir = t.facing === '北' ? 'up' : (t.facing === '东' || t.facing === '西') ? 'side' : 'down';
+  const id = a[dir] ?? a.down ?? a.side ?? a.up;
+  if (!id) return false;
+  const img = imageOf(id);
+  if (!img) return false;
+  const v = img as { naturalWidth?: number; naturalHeight?: number; width?: number; height?: number };
+  const iw = v.naturalWidth ?? v.width ?? 0, ih = v.naturalHeight ?? v.height ?? 0;
+  if (!iw || !ih) return false;
+  const h = Math.min(6, a.height ?? 2) * CS * s;
+  const w = (h * iw) / ih;
+  ctx.save();
+  if (t.facing === '西') {
+    ctx.translate(cx, cy);
+    ctx.scale(-1, 1);
+    ctx.drawImage(img, -w / 2, -h, w, h);
+  } else {
+    ctx.drawImage(img, cx - w / 2, cy - h, w, h);
+  }
+  ctx.restore();
+  return true;
+}
+
   // 棋子：假俯视按脚底 y 排，近的压远的
   const tokensInOrder = threeQ
     ? [...map.tokens].sort((a, b) => tokenPosition(a).y - tokenPosition(b).y)
@@ -866,6 +896,8 @@ export function render(
       ctx.ellipse(cx + 1, cy, r * 1.05, Math.max(2.5, r * 0.42), 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
+      // 有立绘就画立绘，没有才退回圆盘
+      if (drawTokenArt(ctx, t, cx, cy, s, imageOf)) continue;
       ctx.beginPath();
       ctx.arc(cx, standY, r, 0, Math.PI * 2);
       ctx.fillStyle = t.color;
@@ -882,6 +914,7 @@ export function render(
       ctx.textBaseline = 'alphabetic';
       continue;
     }
+    if (drawTokenArt(ctx, t, cx, cy, 1, imageOf)) continue;
     ctx.beginPath();
     ctx.arc(cx, cy, CS * 0.38, 0, Math.PI * 2);
     ctx.fillStyle = t.color;
