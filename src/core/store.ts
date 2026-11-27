@@ -425,13 +425,13 @@ export type Selection =
   | { type: 'cell'; mapId: string; x: number; y: number }
   | null;
 
-export type Mode = 'edit' | 'prep' | 'run';
+export type Mode = 'edit' | 'art' | 'prep' | 'run' | 'recap';
 export type Tab = 'inspect' | 'log' | 'party' | 'npc' | 'media';
 
 export interface View { zoom: number; panX: number; panY: number }
 
 export interface UIState {
-  mode: 'edit' | 'prep' | 'run';
+  mode: Mode;
   mapId: string;
   tool: Tool;
   terrainId: string;
@@ -599,7 +599,7 @@ export function toast(msg: string) {
 // 权限：每一级默认只能改自己这一级，上一级只读；unlock 一键放开。
 export const canEditMap = (s: UIState) => s.mode === 'edit' || s.unlock;
 /** 假俯视此刻开不开：显式覆盖优先，否则带团/玩家开、编辑/备团关。 */
-export const threeQEnabled = (s: UIState) => s.show3q ?? (s.mode === 'run');
+export const threeQEnabled = (s: UIState) => s.show3q ?? (s.mode === 'run' || s.mode === 'art');
 
 export const canEditLines = (s: UIState) => s.mode === 'prep' || (s.mode === 'run' && s.unlock);
 

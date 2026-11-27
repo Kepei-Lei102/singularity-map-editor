@@ -25,16 +25,22 @@ import { Splitter, usePanel } from './components/Splitter';
 import { endTrial, startTrial, switchTrialPlayer, toggleMarkMode, trialClick, trialEndTurn, trialMove } from './runtime/trial';
 import { TrialHud } from './components/TrialHud';
 import { TrialEventCard } from './components/TrialEventCard';
+import { ArtStudio } from './components/ArtStudio';
+import { RecapView } from './components/RecapView';
 
 const MODES: { mode: Mode; label: string; tab: Tab }[] = [
-  { mode: 'edit', label: '编辑地图', tab: 'inspect' },
+  { mode: 'edit', label: '编辑', tab: 'inspect' },
+  { mode: 'art', label: '美术', tab: 'inspect' },
   { mode: 'prep', label: '备团', tab: 'inspect' },
   { mode: 'run', label: '带团', tab: 'log' },
+  { mode: 'recap', label: '复盘', tab: 'log' },
 ];
 const TABS: Record<Mode, [Tab, string][]> = {
   edit: [['inspect', '检查器'], ['media', '媒体库']],
   prep: [['inspect', '检查器'], ['party', '队伍'], ['npc', 'NPC'], ['media', '媒体库']],
   run: [['inspect', '检查器'], ['log', '记录'], ['party', '队伍'], ['npc', 'NPC'], ['media', '媒体库']],
+  art: [['inspect', '物件'], ['media', '媒体库']],
+  recap: [['log', '记录']],
 };
 
 export default function App() {
@@ -140,7 +146,7 @@ function Editor() {
         <button onClick={() => setDesk(desk === 'skill' ? null : 'skill')}>技能</button>
         {ui.trial && <button onClick={() => openPlayerWindow(ui.trial!.players[ui.trial!.current]?.pcId, true)}>打开试玩玩家端</button>}
         {run && <span className="session">第 {world.session} 场</span>}
-        {ui.mode !== 'edit' && (
+        {(ui.mode === 'prep' || ui.mode === 'run') && (
           <button className={ui.unlock ? 'unlock on' : 'unlock'} title="兜底：临时允许修改上一级的内容"
             onClick={() => setUI({ unlock: !ui.unlock, tool: 'select' })}>
             {ui.unlock ? '🔓 已解锁编辑' : `🔒 ${ui.mode === 'prep' ? '地图' : '地图和预测'}只读`}
@@ -173,6 +179,11 @@ function Editor() {
       </header>
 
       {!storageOK && <div className="storage-warn">这个浏览器不让本页保存数据（无痕模式或用某些浏览器直接打开本地文件时会这样）。关掉之前请用「文件 → 导出成 zip」保存。推荐用 Chrome 或 Edge 打开。</div>}
+      {ui.mode === 'art' ? (
+        <ArtStudio map={map} />
+      ) : ui.mode === 'recap' ? (
+        <RecapView />
+      ) : (
       <div className="main">
         {left.open && <div className="side-wrap" style={{ width: left.width }}><Sidebar /></div>}
         <Splitter side="left" panel={left} max={480} />
@@ -210,6 +221,7 @@ function Editor() {
           </div>
         </aside>}
       </div>
+      )}
 
       <aside className="session-desk" hidden={!desk}>
         <button className="desk-close" onClick={() => setDesk(null)}>关闭面板</button>

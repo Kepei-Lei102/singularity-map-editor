@@ -17,7 +17,7 @@ import { viewerOf, visionOf } from './sight';
 import { textureImage } from './texture';
 import { VIEW_SIN, WALL_CELLS, drawVolumeObject, drawWallFragment, isVolume, tokenDepthScale, volumeGeom } from './volume';
 
-export type Mode = 'edit' | 'prep' | 'run' | 'player';
+export type Mode = 'edit' | 'art' | 'prep' | 'run' | 'recap' | 'player';
 export interface Rect { x: number; y: number; w: number; h: number }
 
 export interface RenderOpts {
@@ -227,7 +227,7 @@ const tokenGlyph = (name: string) => {
   return s.trim().charAt(0) || '?';
 };
 
-function drawObject(ctx: CanvasRenderingContext2D, o: MapObject, player: boolean, zoom: number, scale: number, labelOnly = false, showLabel = true, texture?: TextureSpec, imageOf?: (mediaId: string) => CanvasImageSource | null, alpha = 1) {
+export function drawObject(ctx: CanvasRenderingContext2D, o: MapObject, player: boolean, zoom: number, scale: number, labelOnly = false, showLabel = true, texture?: TextureSpec, imageOf?: (mediaId: string) => CanvasImageSource | null, alpha = 1) {
   const ax = (o.anchor?.x ?? 0) / 3, ay = (o.anchor?.y ?? 0) / 3;
   const X = (o.x + ax) * CS, Y = (o.y + ay) * CS, W = o.w * CS, H = o.h * CS;
   // 靠状态开合的物件（隔断、门）：此刻不挡路时只画虚线轮廓，表示板片收起了、人可以从这里过去。
@@ -519,7 +519,7 @@ export function render(
 
   const W = map.width, H = map.height, mapH = map.height;
   // 编辑/备团保持平面（好画好点）；带团和玩家视角走假俯视。显式 style 优先。
-  const threeQ = o.style ? o.style === '3q' : (o.mode === 'run' || o.mode === 'player');
+  const threeQ = o.style ? o.style === '3q' : (o.mode === 'run' || o.mode === 'player' || o.mode === 'art');
   const x0 = Math.max(0, Math.floor(-view.panX / view.zoom / CS));
   const y0 = Math.max(0, Math.floor(-view.panY / view.zoom / CS));
   const x1 = Math.min(W - 1, Math.ceil((cw - view.panX) / view.zoom / CS));

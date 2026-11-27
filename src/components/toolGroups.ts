@@ -59,6 +59,9 @@ export const MODE_TOOLS: Record<Mode, Tool[]> = {
     'paint', 'fill', 'erase', 'object', 'zone', 'conn', 'room', 'd100', 'heightBrush', 'heightRect', 'groupPaint'],
   prep: ['select', 'pan', 'token', 'fogReveal', 'fogHide', 'fogBlack'],
   run: ['select', 'pan', 'token', 'fogReveal', 'fogHide', 'fogBlack'],
+  // 美术台不在地图上画东西；复盘只读。
+  art: ['select'],
+  recap: ['select'],
 };
 
 /** 当前能用的工具：解锁时把「编辑地图」的工具也加进来。 */

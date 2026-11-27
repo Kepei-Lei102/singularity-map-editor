@@ -1538,6 +1538,41 @@ export function setObjectTexture(mapId: string, objectId: string, mediaId: strin
   return id;
 }
 
+/** 给物件的贴图挂一张立面图；传 null 摘掉。立面图必须挂在已有的顶视图上。 */
+export function setObjectFrontTexture(mapId: string, objectId: string, mediaId: string | null): string | null {
+  const world = getWorld();
+  const map = findMap(world, mapId);
+  const obj = map?.objects.find((o) => o.id === objectId);
+  if (!map || !obj || obj.kind !== 'object' || isArchitectureObject(obj)) return '找不到物件';
+  const group = map.groups?.find((g) => g.objectId === objectId);
+  if (!mediaId) {
+    if (group?.texture) update((d) => {
+      const g = findMap(d, mapId)?.groups?.find((x) => x.objectId === objectId);
+      if (g?.texture) delete g.texture.frontMediaId;
+    });
+    return null;
+  }
+  const meta = world.media.find((m) => m.id === mediaId);
+  if (!meta || !meta.mime.startsWith('image/')) return '这张不是图片';
+  if (!group?.texture) return '先给物件选一张顶视图';
+  update((d) => {
+    const g = findMap(d, mapId)?.groups?.find((x) => x.objectId === objectId);
+    if (g?.texture) g.texture.frontMediaId = mediaId;
+  });
+  return null;
+}
+
+/** 物件的立面高（格）。只认美术高度，和物理 height（米）分开。 */
+export function setObjectArtHeight(mapId: string, objectId: string, cells: number | null) {
+  update((d) => {
+    const o = findMap(d, mapId)?.objects.find((x) => x.id === objectId);
+    if (!o) return;
+    const v = cells === null ? NaN : Number(cells);
+    if (!Number.isFinite(v) || v <= 0) delete o.artHeight;
+    else o.artHeight = Math.min(6, Math.round(v * 100) / 100);
+  });
+}
+
 /** 解掉物件外观贴图：删掉这个物件的物件组，不留空组。 */
 export function clearObjectTexture(mapId: string, objectId: string) {
   const map = findMap(getWorld(), mapId);
