@@ -813,6 +813,14 @@ export function render(
     if (fog) ctx.restore();
   }
 
+  // 挡在棋子前面的物件：先画、半透明，棋子再画上去保持不透明
+  for (const d of deferred) {
+    if (d.fog) { ctx.save(); ctx.clip(cellsPath(map, x0, y0, x1, y1, d.fog)); }
+    drawVolumeObject(ctx, d.ob, player, view.zoom, 0.35, d.textureOf(d.ob), imageOf);
+    if (d.fog) ctx.restore();
+  }
+  for (const r of wallDeferred) drawWallFragment(ctx, r, view.zoom, 0.35);
+
   // 棋子：假俯视按脚底 y 排，近的压远的
   const tokensInOrder = threeQ
     ? [...map.tokens].sort((a, b) => tokenPosition(a).y - tokenPosition(b).y)
@@ -913,13 +921,6 @@ export function render(
     }
   }
 
-  // 挡在棋子前面的物件：画在棋子上层但半透明，人物清晰、房子透出地面
-  for (const d of deferred) {
-    if (d.fog) { ctx.save(); ctx.clip(cellsPath(map, x0, y0, x1, y1, d.fog)); }
-    drawVolumeObject(ctx, d.ob, player, view.zoom, 0.35, d.textureOf(d.ob), imageOf);
-    if (d.fog) ctx.restore();
-  }
-  for (const r of wallDeferred) drawWallFragment(ctx, r, view.zoom, 0.35);
 
   // 迷雾
   if (player || o.mode !== 'edit' || o.showFog) {

@@ -195,9 +195,6 @@ export function drawWallFragment(
   ctx.fillStyle = 'rgba(0,0,0,0.26)';
   ctx.fillRect(L, base - Math.max(2, CS * 0.08), w, Math.max(2, CS * 0.08));
 
-  ctx.lineWidth = 0.7 / Math.max(zoom, 0.2);
-  ctx.strokeStyle = glass ? '#c1f3ff' : '#14171c';
-  ctx.strokeRect(L, topY, w, topH);
-  ctx.strokeRect(L, base - wallH, w, wallH);
+  // 不描边：墙按片段逐段画，描边会在拼缝处露出竖线；靠明暗差读轮廓。
   ctx.restore();
 }
