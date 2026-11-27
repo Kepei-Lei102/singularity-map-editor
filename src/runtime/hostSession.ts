@@ -256,7 +256,7 @@ export function playerMap(m: GameMap, L: VisionLayer, pcId?: string): GameMap {
     const x3 = key % fineRows, y3 = Math.floor(key / fineRows);
     return L.fog[Math.floor(y3 / 3) * m.width + Math.floor(x3 / 3)] ?? 0;
   };
-  const copyTexture = (t: CellGroup['texture']) => t ? { mediaId: t.mediaId, ...(t.fit !== undefined ? { fit: t.fit } : {}), ...(t.opacity !== undefined ? { opacity: t.opacity } : {}) } : undefined;
+  const copyTexture = (t: CellGroup['texture']) => t ? { mediaId: t.mediaId, ...(t.fit !== undefined ? { fit: t.fit } : {}), ...(t.opacity !== undefined ? { opacity: t.opacity } : {}), ...(t.frontMediaId ? { frontMediaId: t.frontMediaId } : {}) } : undefined;
   const visibleGroup = (g: CellGroup, cells: number[], withFullBounds: boolean): CellGroup => {
     const out: CellGroup = { id: g.id, name: '贴图', cells };
     const texture = copyTexture(g.texture);
@@ -325,6 +325,8 @@ export function playerMap(m: GameMap, L: VisionLayer, pcId?: string): GameMap {
     materialCells: Object.fromEntries(Object.entries(m.materialCells ?? {}).filter(([key]) => L.fog[+key] === 1)),
     fineMaterials,
     groups,
+    // 墙皮是整张图的静态美术，不随视野变；玩家侧也照发。
+    ...(m.wallSkin ? { wallSkin: m.wallSkin } : {}),
     d100: m.d100.map(() => 0), rooms: [], roomCells: m.roomCells.map(() => ''), notes: '', spawn: null,
     // 心理弱点：只有当前玩家自己知道的那份才下发；有弱点本身也不许从载荷里漏。
     tokens: m.tokens

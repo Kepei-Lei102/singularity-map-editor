@@ -7,7 +7,7 @@
 //
 // 这里只负责 ② 的单体画法；排序、淡出、缩放策略在 render.ts 里。
 import { CS } from '../core/util';
-import type { ArchitectureFragment, MapObject, TextureSpec } from '../core/types';
+import type { ArchitectureFragment, MapObject, TextureSpec, WallSkin } from '../core/types';
 
 /** 俯角的正弦：地面不压缩，只压顶面的进深（≈60°）。 */
 export const VIEW_SIN = 0.87;
@@ -169,12 +169,20 @@ export function drawVolumeObject(
 /** 墙立面带的高度（格）。整段墙一次给，不按物理高度换算。 */
 export const WALL_CELLS = 1.6;
 
+/** 素材的像素尺寸；HTMLImageElement 用 naturalWidth，离屏 canvas 用 width。 */
+function imageSize(img: CanvasImageSource): { w: number; h: number } {
+  const v = img as { naturalWidth?: number; naturalHeight?: number; width?: number; height?: number };
+  return { w: v.naturalWidth ?? v.width ?? 0, h: v.naturalHeight ?? v.height ?? 0 };
+}
+
 /**
  * 画一段墙：横向锁死片段宽度，纵向抬起一个固定墙高，顶面按俯角压进深。
+ * 给了墙皮就按九宫格铺正面（左右端头原样，中段横向拉伸）；没给就还是色块。
  * 玻璃半透、门用木色、门洞只画虚线。
  */
 export function drawWallFragment(
   ctx: CanvasRenderingContext2D, r: ArchitectureFragment, zoom: number, alpha: number,
+  skin?: WallSkin, imageOf?: (mediaId: string) => CanvasImageSource | null,
 ): void {
   const L = r.x * CS, R = (r.x + r.w) * CS, base = (r.y + r.h) * CS;
   const w = R - L;
@@ -191,23 +199,49 @@ export function drawWallFragment(
   }
   const glass = r.material === 'glass';
   const door = r.material === 'door';
-  const wallH = WALL_CELLS * CS;
+  // 墙皮只给普通墙：玻璃和门有自己的色板，别把墙纸贴到门上。
+  const img = !glass && !door && skin?.mediaId && imageOf ? imageOf(skin.mediaId) : null;
+  const wallH = (img && skin?.height && skin.height > 0 ? Math.min(6, skin.height) : WALL_CELLS) * CS;
   const topH = r.h * CS * VIEW_SIN;
   const topY = base - wallH - topH;
+  const wallTop = base - wallH;
 
   ctx.save();
   ctx.globalAlpha *= alpha * (glass ? 0.55 : 1);
 
-  // 顶面（墙顶），比正面亮一档
-  ctx.fillStyle = glass ? '#9fe4f5' : door ? '#a37c4c' : '#5a5d66';
+  // 顶面（墙顶），比正面亮一档；有墙皮时用暖灰，别像金属板
+  ctx.fillStyle = glass ? '#9fe4f5' : door ? '#a37c4c' : img ? '#565b50' : '#5a5d66';
   ctx.fillRect(L, topY, w, topH);
-  // 正面
-  ctx.fillStyle = glass ? '#70c6dd' : door ? '#966c41' : '#41434a';
-  ctx.fillRect(L, base - wallH, w, wallH);
+
+  // 正面：有墙皮铺墙皮，没有就色块
+  const size = img ? imageSize(img) : { w: 0, h: 0 };
+  if (img && size.w > 0 && size.h > 0) {
+    const capSrc = Math.max(0, Math.min(skin?.cap ?? 24, Math.floor(size.w / 3)));
+    const capW = Math.min(w / 2, (capSrc * wallH) / size.h);
+    const midSrc = Math.max(1, size.w - capSrc * 2);
+    // 太短的片段（南北走向的墙，正面只有一格厚）两端头一盖就全是端头了，
+    // 看起来像一根柱子。这种情况只铺中段，端头交给整段墙的两头。
+    const useCaps = capSrc > 0 && w >= capW * 2 + CS * 0.4;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(L, wallTop, w, wallH);
+    ctx.clip();
+    if (useCaps) {
+      ctx.drawImage(img, 0, 0, capSrc, size.h, L, wallTop, capW, wallH);
+      ctx.drawImage(img, size.w - capSrc, 0, capSrc, size.h, R - capW, wallTop, capW, wallH);
+      ctx.drawImage(img, capSrc, 0, midSrc, size.h, L + capW, wallTop, Math.max(0, w - capW * 2), wallH);
+    } else {
+      ctx.drawImage(img, capSrc, 0, midSrc, size.h, L, wallTop, w, wallH);
+    }
+    ctx.restore();
+  } else {
+    ctx.fillStyle = glass ? '#70c6dd' : door ? '#966c41' : '#41434a';
+    ctx.fillRect(L, wallTop, w, wallH);
+  }
+
   // 压暗底部，按住地面
   ctx.fillStyle = 'rgba(0,0,0,0.26)';
   ctx.fillRect(L, base - Math.max(2, CS * 0.08), w, Math.max(2, CS * 0.08));
 
-  // 不描边：墙按片段逐段画，描边会在拼缝处露出竖线；靠明暗差读轮廓。
   ctx.restore();
 }

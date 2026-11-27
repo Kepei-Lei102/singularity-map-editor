@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { CS } from '../core/util';
 import { setUI, useWorld } from '../core/store';
-import { clearObjectTexture, setObjectArtHeight, setObjectFrontTexture, setObjectTexture } from '../runtime/actions';
+import { clearObjectTexture, setMapWallSkin, setObjectArtHeight, setObjectFrontTexture, setObjectTexture } from '../runtime/actions';
 import { useBlobUrl } from '../runtime/media';
 import { textureImage } from '../scene/texture';
-import { drawVolumeObject, isVolume, volumeGeom } from '../scene/volume';
+import { drawVolumeObject, drawWallFragment, isVolume, volumeGeom } from '../scene/volume';
 import { drawObject } from '../scene/render';
 import { isArchitectureObject } from '../scene/architecture';
-import type { GameMap, MapObject, TextureFit } from '../core/types';
+import type { ArchitectureFragment, GameMap, MapObject, TextureFit, WallSkin } from '../core/types';
 
-/** 美术台：一件一件给物件配外观（顶视图 + 立面图 + 立面高），左边挑物件、中间看图、右边填槽。 */
+/** 美术台：物件配外观（顶视图 + 立面图 + 立面高），整张图配墙皮。左挑、中看、右填槽。 */
+
+const WALL_ROW = '__wall__';
 
 function Thumb({ id }: { id: string }) {
   const url = useBlobUrl(id);
@@ -30,13 +32,15 @@ export function ArtStudio({ map }: { map: GameMap }) {
   const world = useWorld();
   const objects = map.objects.filter((o) => o.kind === 'object' && !isArchitectureObject(o));
   const [selId, setSelId] = useState<string | null>(null);
-  const [pick, setPick] = useState<'top' | 'front' | null>(null);
-  const obj = objects.find((o) => o.id === selId) ?? objects[0] ?? null;
+  const [pick, setPick] = useState<'top' | 'front' | 'wall' | null>(null);
+  const wallMode = selId === WALL_ROW;
+  const obj = wallMode ? null : objects.find((o) => o.id === selId) ?? objects[0] ?? null;
   const group = obj ? map.groups?.find((g) => g.objectId === obj.id) : undefined;
   const tex = group?.texture;
   const images = world.media.filter((m) => m.mime.startsWith('image/'));
 
   const choose = (mediaId: string) => {
+    if (pick === 'wall') { setMapWallSkin(map.id, { mediaId }); setPick(null); return; }
     if (!obj || !pick) return;
     if (pick === 'top') setObjectTexture(map.id, obj.id, mediaId, tex?.fit ?? 'fill');
     else setObjectFrontTexture(map.id, obj.id, mediaId);
@@ -52,7 +56,10 @@ export function ArtStudio({ map }: { map: GameMap }) {
           </select>
           <div className="muted">{objects.length} 件物件</div>
         </div>
-        {objects.length === 0 && <div className="hint">这张图还没有物件。先在「编辑」里画点东西。</div>}
+        <button className={`art-row ${wallMode ? 'on' : ''}`} onClick={() => { setSelId(WALL_ROW); setPick(null); }}>
+          <span className="art-row-name">🧱 墙面（整张图）</span>
+          <span className="art-row-tags">{map.wallSkin ? <span className="tag">皮</span> : null}</span>
+        </button>
         {objects.map((o) => {
           const g = map.groups?.find((x) => x.objectId === o.id);
           return (
@@ -66,17 +73,22 @@ export function ArtStudio({ map }: { map: GameMap }) {
             </button>
           );
         })}
+        {objects.length === 0 && <div className="hint">这张图还没有物件。先在「编辑」里画点东西。</div>}
       </aside>
 
       <div className="art-center">
-        {obj ? <div className="art-showcase"><ShowcaseImpl obj={obj} tex={tex} /></div> : <div className="hint">选一件物件</div>}
+        {wallMode ? <WallShowcase skin={map.wallSkin} /> : obj ? <div className="art-showcase"><Showcase obj={obj} tex={tex} /></div> : <div className="hint">选一件物件</div>}
         <div className="art-note">
-          左边是平面（对照），右边是假俯视。横向宽度两边必须一样——这就是「横向锁死脚印」。
+          {wallMode
+            ? '一段墙的预览。左右端头按像素裁切，中段横向拉伸——墙再长，端头的花纹也不会变形。'
+            : '左边是平面（对照），右边是假俯视，两张用同一个缩放。横向宽度两边必须一样——这就是「横向锁死脚印」。'}
         </div>
       </div>
 
       <aside className="art-slots">
-        {obj && (
+        {wallMode ? (
+          <WallSlots map={map} pick={pick} setPick={setPick} images={images} choose={choose} world={world} />
+        ) : obj && (
           <>
             <h3 className="art-title">{obj.icon} {obj.name}</h3>
             <div className="art-slot">
@@ -112,7 +124,7 @@ export function ArtStudio({ map }: { map: GameMap }) {
               <div className="hint">物理高度 {obj.height}m。画出来多高由这里定，和物理高度脱钩，上限 6 格。</div>
             </div>
 
-            {pick && (
+            {pick && pick !== 'wall' && (
               <div className="art-picker">
                 <div className="art-slot-head">从媒体库选{pick === 'top' ? '顶视图' : '立面图'}</div>
                 {images.length === 0 && <div className="hint">媒体库里还没有图片。去「媒体库」标签上传。</div>}
@@ -130,7 +142,84 @@ export function ArtStudio({ map }: { map: GameMap }) {
   );
 }
 
-function ShowcaseImpl({ obj, tex }: { obj: MapObject; tex?: { mediaId: string; fit?: TextureFit; opacity?: number; frontMediaId?: string } }) {
+function WallSlots({ map, pick, setPick, images, choose, world }: {
+  map: GameMap; pick: 'top' | 'front' | 'wall' | null;
+  setPick: (v: 'top' | 'front' | 'wall' | null) => void;
+  images: { id: string; name: string }[];
+  choose: (id: string) => void;
+  world: { media: { id: string; name: string }[] };
+}) {
+  const skin = map.wallSkin;
+  return (
+    <>
+      <h3 className="art-title">🧱 墙面（整张图）</h3>
+      <div className="art-slot">
+        <div className="art-slot-head">墙皮<span className="muted">{skin ? (world.media.find((m) => m.id === skin.mediaId)?.name ?? skin.mediaId) : '未设置（色块墙）'}</span></div>
+        <div className="inline">
+          <button className="small" onClick={() => setPick(pick === 'wall' ? null : 'wall')}>选图</button>
+          {skin && <button className="danger small" onClick={() => setMapWallSkin(map.id, { mediaId: null })}>摘掉墙皮</button>}
+        </div>
+        <div className="hint">一张横条素材，贴在这张图所有墙上。玻璃和门不受影响。</div>
+      </div>
+
+      <div className="art-slot">
+        <div className="art-slot-head">端头宽（像素）</div>
+        <input className="art-num" type="number" step="1" min="0" max="512"
+          value={skin?.cap ?? 24}
+          onChange={(e) => skin && setMapWallSkin(map.id, { mediaId: skin.mediaId, cap: Number(e.target.value) })} />
+        <div className="hint">素材左右两边各多少像素是"转角细节"，这部分原样画；中间拉伸。</div>
+      </div>
+
+      <div className="art-slot">
+        <div className="art-slot-head">立面高（格）</div>
+        <input className="art-num" type="number" step="0.1" min="0.2" max="6"
+          value={skin?.height ?? 1.6}
+          onChange={(e) => skin && setMapWallSkin(map.id, { mediaId: skin.mediaId, height: Number(e.target.value) })} />
+        <div className="hint">默认 1.6 格。墙皮比这个高或矮，改这里。</div>
+      </div>
+
+      {pick === 'wall' && (
+        <div className="art-picker">
+          <div className="art-slot-head">从媒体库选墙皮</div>
+          {images.length === 0 && <div className="hint">媒体库里还没有图片。去「媒体库」标签上传。</div>}
+          <div className="art-media-grid">
+            {images.map((m) => (
+              <button key={m.id} className="art-media" title={m.name} onClick={() => choose(m.id)}><Thumb id={m.id} /></button>
+            ))}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function WallShowcase({ skin }: { skin?: WallSkin }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = ref.current; if (!canvas) return;
+    const dpr = window.devicePixelRatio || 1;
+    const W = 640, H = 300;
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    const ctx = canvas.getContext('2d'); if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    checker(ctx, W, H);
+    const frag: ArchitectureFragment = { x: 0, y: 3, w: 6, h: 1, material: 'wall' };
+    const scale = 3;
+    ctx.save();
+    ctx.translate(70, 30);
+    ctx.scale(scale, scale);
+    drawWallFragment(ctx, frag, scale, 1, skin, (id) => textureImage(id));
+    ctx.restore();
+    if (!skin) {
+      ctx.fillStyle = '#8d8a82';
+      ctx.font = '13px system-ui, sans-serif';
+      ctx.fillText('还没有墙皮：这是现在的色块墙', 24, H - 18);
+    }
+  }, [skin?.mediaId, skin?.cap, skin?.height]);
+  return <div className="art-prev art-prev-wide"><div className="art-prev-label">墙立面（6 格长）</div><canvas ref={ref} /></div>;
+}
+
+function Showcase({ obj, tex }: { obj: MapObject; tex?: { mediaId: string; fit?: TextureFit; opacity?: number; frontMediaId?: string } }) {
   const flatRef = useRef<HTMLCanvasElement>(null);
   const volRef = useRef<HTMLCanvasElement>(null);
 

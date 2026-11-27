@@ -540,3 +540,4 @@ label.check.off { opacity: 0.45; }
 .recap-flow { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .recap-flow .flow-panel { flex: 1 1 auto; height: auto !important; border-top: 0; }
 .recap-log .log { max-height: none; }
+.art-prev-wide canvas { width: 640px; height: 300px; }

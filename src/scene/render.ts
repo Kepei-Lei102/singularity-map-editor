@@ -776,7 +776,7 @@ export function render(
   if (threeQ) {
     for (const [fragments, fade] of wallSets) for (const r of fragments) items.push({
       base: (r.y + r.h) * CS, fade: fade && occludesWall(r),
-      draw: (alpha) => drawWallFragment(ctx, r, view.zoom, alpha),
+      draw: (alpha) => drawWallFragment(ctx, r, view.zoom, alpha, map.wallSkin, imageOf),
     });
     items.sort((a, b) => a.base - b.base);
     for (const it of items) it.draw(it.fade ? 0.35 : 1);

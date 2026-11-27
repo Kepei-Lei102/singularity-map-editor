@@ -39,6 +39,15 @@ export interface TextureSpec {
    */
   frontMediaId?: Id;
 }
+/** 一张墙皮的立面带：左右端头按像素裁切，中段横向拉伸（九宫格只做横向）。 */
+export interface WallSkin {
+  mediaId: Id;
+  /** 素材里左右端头的像素宽，默认 24。 */
+  cap?: number;
+  /** 立面高，格；默认 1.6。 */
+  height?: number;
+}
+
 
 /**
  * 任意形状的小格分组。cells 是绝对小格 key，不预设矩形/跨越线/容器类型；
@@ -273,6 +282,8 @@ export interface GameMap {
   height: number;
   /** 一大格多少厘米。默认 75；只影响尺度和贴墙精度，规则仍按格算。必须是 75 的整倍数或整因数。 */
   cellCm?: number;
+  /** 整张图共用的一张墙皮；没给就还是原来的色块墙。 */
+  wallSkin?: WallSkin;
   /** 大格地形底：规则查询和旧存档的基准；小格细节看 fineCells。 */
   cells: string[]; // terrain id，'' = 空
   /** 小格地形，长度 = width*3 * height*3；key = y3*(width*3)+x3。 */

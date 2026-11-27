@@ -1538,6 +1538,20 @@ export function setObjectTexture(mapId: string, objectId: string, mediaId: strin
   return id;
 }
 
+/** 整张图共用一张墙皮。传 null 摘掉（回到色块墙）。 */
+export function setMapWallSkin(mapId: string, skin: { mediaId: string | null; cap?: number; height?: number }) {
+  update((d) => {
+    const m = findMap(d, mapId); if (!m) return;
+    if (!skin.mediaId) { delete m.wallSkin; return; }
+    const prev = m.wallSkin;
+    m.wallSkin = {
+      mediaId: skin.mediaId,
+      cap: Math.max(0, Math.min(512, Math.round(skin.cap ?? prev?.cap ?? 24))),
+      height: Math.max(0.2, Math.min(6, Math.round((skin.height ?? prev?.height ?? 1.6) * 100) / 100)),
+    };
+  });
+}
+
 /** 给物件的贴图挂一张立面图；传 null 摘掉。立面图必须挂在已有的顶视图上。 */
 export function setObjectFrontTexture(mapId: string, objectId: string, mediaId: string | null): string | null {
   const world = getWorld();
