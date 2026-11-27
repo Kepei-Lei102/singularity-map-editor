@@ -53,7 +53,7 @@ export function snapshot(o: MapObject | Draft<MapObject>, texture?: TextureSpec)
   const ghost = !!o.blocksWhen && !o.blocksWhen.includes(o.state);
   const tex = cloneTexture(texture);
   return {
-    id: o.id, name: o.name, icon: o.icon, color: o.color, x: o.x, y: o.y, w: o.w, h: o.h, anchor: o.anchor, height: o.height,
+    id: o.id, name: o.name, icon: o.icon, color: o.color, x: o.x, y: o.y, w: o.w, h: o.h, anchor: o.anchor, height: o.height, artHeight: o.artHeight,
     identity: identityKnowledge(o),
     stateLabel: o.states.length > 1 ? o.states[o.state] ?? '' : null,
     ...(tex ? { texture: tex } : {}),

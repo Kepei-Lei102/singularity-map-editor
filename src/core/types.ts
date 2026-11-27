@@ -316,6 +316,8 @@ export interface SeenObject {
   h: number;
   anchor?: Point;
   height: number;
+  /** 记忆里的立面高度（格）；没有就按 height 米数换算，跟实时那版差一档。 */
+  artHeight?: number;
   identity?: { party?: boolean; recipients?: Id[] };
   stateLabel: string | null; // 只有一个状态的物件不显示状态
   /** 最后一次看见整件物件时的外观；完全转灰后保持这一版。 */
