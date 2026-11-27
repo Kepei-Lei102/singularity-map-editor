@@ -689,6 +689,13 @@ export function render(
   // 物件（矮的先画）、触发区
   const byHeight = (a: { height: number }, b: { height: number }) => a.height - b.height;
   const labelSets: { objects: MapObject[]; fog?: number; textureOf: (ob: MapObject) => TextureSpec | undefined }[] = [];
+  // 裁剪路径按雾档缓存：只有 1 和 2 两档，别给每件物件都整图遍历一次。
+  const clipCache = new Map<number, Path2D>();
+  const clipPathFor = (fog: number) => {
+    let p = clipCache.get(fog);
+    if (!p) { p = cellsPath(map, x0, y0, x1, y1, fog); clipCache.set(fog, p); }
+    return p;
+  };
   // 3/4 视图：物件和墙收进同一个按脚底排序的队列。淡出只改 alpha，不改绘制次序——
   // 否则「要不要淡出」会变成图层，深度顺序被打乱。
   const items: { base: number; fade: boolean; draw: (alpha: number) => void }[] = [];
@@ -702,16 +709,17 @@ export function render(
   };
   const drawOne = (ob: MapObject, tex: TextureSpec | undefined, fog: number | undefined, alpha: number) => {
     if (player && ob.hidden) return; // 上游也过滤；这里再挡一道，别依赖调用方
-    if (fog) { ctx.save(); ctx.clip(cellsPath(map, x0, y0, x1, y1, fog)); }
+    if (fog) { ctx.save(); ctx.clip(clipPathFor(fog)); }
     // 有贴图的物件仍走平面画法（贴图是俯视图，正面/顶面还没分家，见素材规范），
     // 守住「有图不画底色」「ghost 只画虚线」的老契约；但它照样参与排序和淡出。
-    if (threeQ && !tex && isVolume(ob)) drawVolumeObject(ctx, ob, player, view.zoom, alpha, undefined, imageOf);
+    // 有立面图才立起来；只有俯视图的贴图仍然走平面，等画师补立面
+    if (threeQ && isVolume(ob) && (!tex || tex.frontMediaId)) drawVolumeObject(ctx, ob, player, view.zoom, alpha, tex, imageOf);
     else drawObject(ctx, ob, player, view.zoom, view.zoom * dpr, false, false, tex, imageOf, alpha);
     if (fog) ctx.restore();
   };
   const drawObjects = (objects: MapObject[], fog: number | undefined, textureOf: (ob: MapObject) => TextureSpec | undefined, fadeForTokens = true) => {
     if (!threeQ) {
-      if (fog) { ctx.save(); ctx.clip(cellsPath(map, x0, y0, x1, y1, fog)); }
+      if (fog) { ctx.save(); ctx.clip(clipPathFor(fog)); }
       objects.sort(byHeight).forEach(ob => drawObject(ctx, ob, player, view.zoom, view.zoom * dpr, false, false, textureOf(ob), imageOf));
       if (fog) ctx.restore();
     } else {
@@ -801,7 +809,7 @@ export function render(
   // Only the representative label is drawn for objects sharing an anchor cell.
   // This is display aggregation: all object footprints and interactions stay intact.
   for (const { objects, fog, textureOf } of labelSets) {
-    if (fog) { ctx.save(); ctx.clip(cellsPath(map, x0, y0, x1, y1, fog)); }
+    if (fog) { ctx.save(); ctx.clip(clipPathFor(fog)); }
     const stacks = new Map<string, MapObject[]>();
     for (const ob of objects) {
       const key = `${Math.floor(ob.x + ob.w / 2)},${Math.floor(ob.y + ob.h / 2)}`;

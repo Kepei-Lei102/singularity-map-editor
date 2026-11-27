@@ -33,6 +33,11 @@ export interface TextureSpec {
   mediaId: Id;
   fit?: TextureFit; // 默认 fill；contain 保持比例留白
   opacity?: number; // 0–1，默认 1
+  /**
+   * 可选：这件东西的立面图。有它假俯视才把贴图物件画成立体（顶面用上面的俯视图，正面用它）；
+   * 没有就保持平面画法——俯视图拉伸成正面只会糊成一团，不如等画师给。
+   */
+  frontMediaId?: Id;
 }
 
 /**

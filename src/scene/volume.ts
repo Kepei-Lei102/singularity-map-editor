@@ -123,20 +123,30 @@ export function drawVolumeObject(
   ctx.fillRect(g.L, topY, w, g.topH);
   if (img && texture) paintTexture(ctx, img, texture, g.L + 1, topY + 1, w - 2, g.topH - 2);
 
-  // 正面墙
+  // 正面墙：有立面图就铺图，没有才用色块+渐变
   const wallY = g.base - g.wallH;
-  ctx.fillStyle = o.color;
-  ctx.fillRect(g.L, wallY, w, g.wallH);
-  // 测试用的假 ctx 没有渐变，退回纯色。
-  const shade = typeof ctx.createLinearGradient === 'function'
-    ? ctx.createLinearGradient(0, wallY, 0, g.base) as CanvasGradient | undefined
-    : undefined;
-  if (shade && typeof shade.addColorStop === 'function') {
-    shade.addColorStop(0, 'rgba(255,255,255,0.12)');
-    shade.addColorStop(0.55, 'rgba(0,0,0,0)');
-    shade.addColorStop(1, 'rgba(0,0,0,0.30)');
-    ctx.fillStyle = shade;
+  const frontImg = texture?.frontMediaId && imageOf ? imageOf(texture.frontMediaId) : null;
+  if (frontImg) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(g.L, wallY, w, g.wallH);
+    ctx.clip();
+    ctx.drawImage(frontImg, g.L, wallY, w, g.wallH);
+    ctx.restore();
+  } else {
+    ctx.fillStyle = o.color;
     ctx.fillRect(g.L, wallY, w, g.wallH);
+    // 测试用的假 ctx 没有渐变，退回纯色。
+    const shade = typeof ctx.createLinearGradient === 'function'
+      ? ctx.createLinearGradient(0, wallY, 0, g.base) as CanvasGradient | undefined
+      : undefined;
+    if (shade && typeof shade.addColorStop === 'function') {
+      shade.addColorStop(0, 'rgba(255,255,255,0.12)');
+      shade.addColorStop(0.55, 'rgba(0,0,0,0)');
+      shade.addColorStop(1, 'rgba(0,0,0,0.30)');
+      ctx.fillStyle = shade;
+      ctx.fillRect(g.L, wallY, w, g.wallH);
+    }
   }
 
   // 轮廓：让相邻体积分得开

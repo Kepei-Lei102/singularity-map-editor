@@ -196,6 +196,15 @@ export function PlayerView() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // 一直停在「等待推送」多半是主持人端刷新过：绑定还在，但窗口不再是它打开的那个。
+  // 沉默等待最难受，六秒后给一句怎么恢复。
+  const [waitedLong, setWaitedLong] = useState(false);
+  useEffect(() => {
+    if (world?.maps.some((m) => m.id === world.playerMapId)) return;
+    const t = window.setTimeout(() => setWaitedLong(true), 6000);
+    return () => window.clearTimeout(t);
+  }, [world]);
+
   const map = world?.maps.find((m) => m.id === world.playerMapId);
   const says: Utterance[] = world?.utterances ?? [];
   const me = world?.party[0];
@@ -207,7 +216,10 @@ export function PlayerView() {
   const iAmCaster = !!cast && !!you && cast.actorPcId === you;
   return (
     <div className="player">
-      {map ? <MapCanvas world={world!} map={map} mode="player" playerNumbers={nums} viewer={undefined} /> : <div className="player-wait">{joinError ? (online ? joinError : `加入线上房间失败：${joinError}`) : online ? '线上房间已连上，等待主持人推送地图……' : window.opener ? '等待主持人推送地图……' : '玩家端已就绪。请在创作者／见证者端选择「打开玩家窗口…」中的角色，建立专属视角。'}</div>}
+      {map ? <MapCanvas world={world!} map={map} mode="player" playerNumbers={nums} viewer={undefined} /> : <div className="player-wait">
+        <div>{joinError ? (online ? joinError : `加入线上房间失败：${joinError}`) : online ? '线上房间已连上，等待主持人推送地图……' : window.opener ? '等待主持人推送地图……' : '玩家端已就绪。请在创作者／见证者端选择「打开玩家窗口…」中的角色，建立专属视角。'}</div>
+        {waitedLong && !online && <div className="muted">等了很久还没收到。如果主持人刷新过编辑器，请让他重新点「打开玩家窗口…」选你的角色。</div>}
+      </div>}
       {map && <div className="player-title">{map.layer} · {map.name}</div>}
 
 
