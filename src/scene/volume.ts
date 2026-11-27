@@ -7,7 +7,7 @@
 //
 // 这里只负责 ② 的单体画法；排序、淡出、缩放策略在 render.ts 里。
 import { CS } from '../core/util';
-import type { MapObject, TextureSpec } from '../core/types';
+import type { ArchitectureFragment, MapObject, TextureSpec } from '../core/types';
 
 /** 俯角的正弦：地面不压缩，只压顶面的进深（≈60°）。 */
 export const VIEW_SIN = 0.87;
@@ -33,9 +33,11 @@ export function volumeGeom(o: MapObject): VolumeGeom {
   const ax = (o.anchor?.x ?? 0) / 3, ay = (o.anchor?.y ?? 0) / 3;
   const L = (o.x + ax) * CS, R = L + o.w * CS;
   const base = (o.y + ay + o.h) * CS;
-  // 6 米封顶：再高就把整张图盖住了，物理高度只管跳跃和视线。
-  const meters = Math.min(6, Math.max(0, o.height || 0));
-  const wallH = Math.max(MIN_WALL, Math.min(MAX_WALL, meters * PX_PER_M));
+  // 美术高度优先；没有就按米数换算，并封顶（再高会把整张图盖住）。
+  const art = o.artHeight;
+  const wallH = art && art > 0
+    ? Math.min(art, 6) * CS
+    : Math.max(MIN_WALL, Math.min(MAX_WALL, Math.min(6, Math.max(0, o.height || 0)) * PX_PER_M));
   const topH = o.h * CS * VIEW_SIN;
   return { L, R, base, wallH, topH, top: base - wallH - topH };
 }
@@ -148,5 +150,54 @@ export function drawVolumeObject(
     ctx.setLineDash([]);
   }
 
+  ctx.restore();
+}
+
+/** 墙立面带的高度（格）。整段墙一次给，不按物理高度换算。 */
+export const WALL_CELLS = 1.6;
+
+/**
+ * 画一段墙：横向锁死片段宽度，纵向抬起一个固定墙高，顶面按俯角压进深。
+ * 玻璃半透、门用木色、门洞只画虚线。
+ */
+export function drawWallFragment(
+  ctx: CanvasRenderingContext2D, r: ArchitectureFragment, zoom: number, alpha: number,
+): void {
+  const L = r.x * CS, R = (r.x + r.w) * CS, base = (r.y + r.h) * CS;
+  const w = R - L;
+  if (r.material === 'opening') {
+    ctx.save();
+    ctx.globalAlpha *= alpha;
+    ctx.strokeStyle = '#a98c62';
+    ctx.lineWidth = 0.7 / Math.max(zoom, 0.2);
+    ctx.setLineDash([2, 2]);
+    ctx.strokeRect(L, r.y * CS, w, r.h * CS);
+    ctx.setLineDash([]);
+    ctx.restore();
+    return;
+  }
+  const glass = r.material === 'glass';
+  const door = r.material === 'door';
+  const wallH = WALL_CELLS * CS;
+  const topH = r.h * CS * VIEW_SIN;
+  const topY = base - wallH - topH;
+
+  ctx.save();
+  ctx.globalAlpha *= alpha * (glass ? 0.55 : 1);
+
+  // 顶面（墙顶），比正面亮一档
+  ctx.fillStyle = glass ? '#9fe4f5' : door ? '#a37c4c' : '#5a5d66';
+  ctx.fillRect(L, topY, w, topH);
+  // 正面
+  ctx.fillStyle = glass ? '#70c6dd' : door ? '#966c41' : '#41434a';
+  ctx.fillRect(L, base - wallH, w, wallH);
+  // 压暗底部，按住地面
+  ctx.fillStyle = 'rgba(0,0,0,0.26)';
+  ctx.fillRect(L, base - Math.max(2, CS * 0.08), w, Math.max(2, CS * 0.08));
+
+  ctx.lineWidth = 0.7 / Math.max(zoom, 0.2);
+  ctx.strokeStyle = glass ? '#c1f3ff' : '#14171c';
+  ctx.strokeRect(L, topY, w, topH);
+  ctx.strokeRect(L, base - wallH, w, wallH);
   ctx.restore();
 }

@@ -15,7 +15,7 @@ import { CS, colName, distToRect, gridDist } from '../core/util';
 import { CLEAR_BANDS, visibleMarks } from './perception';
 import { viewerOf, visionOf } from './sight';
 import { textureImage } from './texture';
-import { drawVolumeObject, tokenDepthScale, volumeGeom } from './volume';
+import { VIEW_SIN, WALL_CELLS, drawVolumeObject, drawWallFragment, tokenDepthScale, volumeGeom } from './volume';
 
 export type Mode = 'edit' | 'prep' | 'run' | 'player';
 export interface Rect { x: number; y: number; w: number; h: number }
@@ -736,16 +736,36 @@ export function render(
     o.selection?.type === 'object' && o.selection.id === ob.id || o.tool === 'zone', view.zoom));
 
   // 建筑层：使用碰撞的实际矩形尺寸；玩家只画可见裁片与历史。
-  const drawArchitecture = (fragments: import('../core/types').ArchitectureFragment[]) => {
-    for (const r of fragments) {
-      ctx.fillStyle = r.material === 'glass' ? '#70c6dd' : r.material === 'door' ? '#966c41' : '#41434a';
-      ctx.strokeStyle = r.material === 'glass' ? '#c1f3ff' : '#14171c'; ctx.lineWidth = .65 / view.zoom;
-      if (r.material === 'opening') { ctx.strokeStyle = '#a98c62'; ctx.setLineDash([2, 2]); ctx.strokeRect(r.x * CS, r.y * CS, r.w * CS, r.h * CS); ctx.setLineDash([]); }
-      else { ctx.fillRect(r.x * CS, r.y * CS, r.w * CS, r.h * CS); ctx.strokeRect(r.x * CS, r.y * CS, r.w * CS, r.h * CS); }
+  type Frag = import('../core/types').ArchitectureFragment;
+  const wallDeferred: Frag[] = [];
+  const occludesWall = (r: Frag) => {
+    if (!tokenBoxes.length) return false;
+    const L = r.x * CS, R = (r.x + r.w) * CS, base = (r.y + r.h) * CS;
+    const top = base - WALL_CELLS * CS - r.h * CS * VIEW_SIN;
+    return tokenBoxes.some(b => L < b.R && R > b.L && top < b.bottom && base > b.top && base > b.base);
+  };
+  const drawArchitecture = (fragments: Frag[], fadeForTokens: boolean) => {
+    if (!threeQ) {
+      for (const r of fragments) {
+        ctx.fillStyle = r.material === 'glass' ? '#70c6dd' : r.material === 'door' ? '#966c41' : '#41434a';
+        ctx.strokeStyle = r.material === 'glass' ? '#c1f3ff' : '#14171c'; ctx.lineWidth = .65 / view.zoom;
+        if (r.material === 'opening') { ctx.strokeStyle = '#a98c62'; ctx.setLineDash([2, 2]); ctx.strokeRect(r.x * CS, r.y * CS, r.w * CS, r.h * CS); ctx.setLineDash([]); }
+        else { ctx.fillRect(r.x * CS, r.y * CS, r.w * CS, r.h * CS); ctx.strokeRect(r.x * CS, r.y * CS, r.w * CS, r.h * CS); }
+      }
+      return;
+    }
+    // 假俯视：墙也按脚底排，挡在棋子前的那一段延后淡出
+    const sorted = [...fragments].sort((a, b) => (a.y + a.h) - (b.y + b.h));
+    for (const r of sorted) {
+      if (fadeForTokens && occludesWall(r)) wallDeferred.push(r);
+      else drawWallFragment(ctx, r, view.zoom, 1);
     }
   };
-  if (!player) drawArchitecture(visibleArchitectureGeometry(map));
-  else { drawArchitecture(clipArchitecture(map, map, 2, map.seen.architecture ?? [])); drawArchitecture((map.architecture || map.objects.some(isArchitectureObject)) ? clipArchitecture(map, map) : clipArchitecture(map, map, 1, map.architectureFragments ?? [])); }
+  if (!player) drawArchitecture(visibleArchitectureGeometry(map), true);
+  else {
+    drawArchitecture(clipArchitecture(map, map, 2, map.seen.architecture ?? []), false);
+    drawArchitecture((map.architecture || map.objects.some(isArchitectureObject)) ? clipArchitecture(map, map) : clipArchitecture(map, map, 1, map.architectureFragments ?? []), true);
+  }
 
   // 连接点
   for (const c of world.connections) {
@@ -899,6 +919,7 @@ export function render(
     drawVolumeObject(ctx, d.ob, player, view.zoom, 0.35, d.textureOf(d.ob), imageOf);
     if (d.fog) ctx.restore();
   }
+  for (const r of wallDeferred) drawWallFragment(ctx, r, view.zoom, 0.35);
 
   // 迷雾
   if (player || o.mode !== 'edit' || o.showFog) {
