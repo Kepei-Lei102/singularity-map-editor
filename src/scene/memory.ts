@@ -38,7 +38,7 @@ export function textureKeyOf(t?: TextureSpec) {
 }
 
 function cloneTexture(t?: TextureSpec): TextureSpec | undefined {
-  return t ? { mediaId: t.mediaId, fit: t.fit, opacity: t.opacity } : undefined;
+  return t ? { mediaId: t.mediaId, fit: t.fit, opacity: t.opacity, ...(t.frontMediaId ? { frontMediaId: t.frontMediaId } : {}) } : undefined;
 }
 
 /** 物件自带贴图的实时图，来自唯一的物件贴图组；一次建表，别每个物件扫一遍组。 */
