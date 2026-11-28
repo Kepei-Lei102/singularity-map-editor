@@ -169,7 +169,7 @@ export function playerWorld(w: World, mapId: string | null = w.playerMapId, pcId
     ...(pm?.seen.groups ?? []).flatMap((g) => g.texture ? [g.texture.mediaId] : []),
     ...(pm?.seen.objects ?? []).filter((r) => !r.ghost).flatMap((r) => r.texture ? [r.texture.mediaId] : []),
     // 棋子立绘也是要发给玩家的素材，不然玩家端只有圆盘
-    ...(pm?.tokens ?? []).flatMap((t) => t.art ? [t.art.down, t.art.up, t.art.side] : []).filter((id): id is string => !!id),
+    ...(pm?.tokens ?? []).flatMap((t) => t.art ? [t.art.down, t.art.up, t.art.side, t.art.walk?.down, t.art.walk?.up, t.art.walk?.side] : []).filter((id): id is string => !!id),
     // 影子层也是素材
     ...(pm?.objects ?? []).flatMap((o) => o.shadow?.mediaId ? [o.shadow.mediaId] : []),
     // 墙皮（正面 + 墙顶）也是素材；漏了玩家端就是一堵色块墙

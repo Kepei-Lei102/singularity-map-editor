@@ -8,14 +8,14 @@ import { terrainAtSubcell } from './terrain';
 import { dominantId, fineKeyOf, groupBounds } from '../core/grid';
 import { materialAtCell, materialAtSubcell, materialMap, rememberedMaterialAtCell } from './material';
 import type { Selection, Tool, View } from '../core/store';
-import type { CellGroup, GameMap, MapObject, SeenObject, TextureSpec, Token, World } from '../core/types';
+import type { CellGroup, GameMap, MapObject, SeenObject, TextureSpec, Token, TokenArt, World } from '../core/types';
 import { staleMemories } from './memory';
 import { CONN_ICON, CONN_LABEL } from '../core/types';
 import { CS, colName, distToRect, gridDist } from '../core/util';
 import { CLEAR_BANDS, visibleMarks } from './perception';
 import { viewerOf, visionOf } from './sight';
 import { textureImage } from './texture';
-import { VIEW_SIN, WALL_CELLS, drawVolumeObject, drawWallFragment, isVolume, tokenDepthScale, volumeGeom } from './volume';
+import { WALL_CELLS, drawVolumeObject, drawWallFragment, isVolume, tokenDepthScale, volumeGeom } from './volume';
 
 export type Mode = 'edit' | 'art' | 'prep' | 'run' | 'recap' | 'player';
 export interface Rect { x: number; y: number; w: number; h: number }
@@ -502,6 +502,23 @@ function clearVisionOf(world: World, map: GameMap, st: Token): Uint8Array {
   return vis;
 }
 
+// 棋子的走动状态：位置变了就记一下时间，260ms 内算"在走"。
+const tokenMotion = new Map<string, { x: number; y: number; sx: number; sy: number; at: number }>();
+
+/** 当前该画哪一帧：走图条按 fps 循环，站着就画静态帧。纯函数，方便测。 */
+export function tokenFrameOf(
+  a: TokenArt | undefined, dir: 'up' | 'side' | 'down', now: number, walking: boolean,
+): { id: string; col: number; cols: number; sheet: boolean } | null {
+  if (!a) return null;
+  const sheet = walking ? a.walk?.[dir] : undefined;
+  const id = sheet ?? a[dir] ?? a.down ?? a.side ?? a.up;
+  if (!id) return null;
+  if (!sheet) return { id, col: 0, cols: 1, sheet: false };
+  const cols = Math.max(1, Math.round(a.walk?.cols ?? 4));
+  const fps = Math.max(1, a.walk?.fps ?? 8);
+  return { id, col: Math.floor(now / (1000 / fps)) % cols, cols, sheet: true };
+}
+
 export function render(
   ctx: CanvasRenderingContext2D, cw: number, ch: number, dpr: number,
   world: World, map0: GameMap, view: View, o: RenderOpts,
@@ -756,7 +773,7 @@ export function render(
   const occludesWall = (r: Frag) => {
     if (!tokenBoxes.length || r.material === 'opening') return false; // 门洞只画地面虚线，没有立面可挡
     const L = r.x * CS, R = (r.x + r.w) * CS, base = (r.y + r.h) * CS;
-    const top = base - WALL_CELLS * CS - r.h * CS * VIEW_SIN;
+    const top = base - WALL_CELLS * CS - r.h * CS;
     return tokenBoxes.some(b => L < b.R && R > b.L && top < b.bottom && base > b.top && base > b.base);
   };
   const drawArchitectureFlat = (fragments: Frag[]) => {
@@ -836,24 +853,40 @@ function drawTokenArt(
 ): boolean {
   const a = t.art;
   if (!a) return false;
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const sx = t.subcell?.x ?? 0, sy = t.subcell?.y ?? 0;
+  const prev = tokenMotion.get(t.id);
+  const moved = !!prev && (prev.x !== t.x || prev.y !== t.y || prev.sx !== sx || prev.sy !== sy);
+  const at = moved || !prev ? now : prev.at;
+  tokenMotion.set(t.id, { x: t.x, y: t.y, sx, sy, at });
+  const walking = !!prev && now - at < 260;
+
   const dir = t.facing === '北' ? 'up' : (t.facing === '东' || t.facing === '西') ? 'side' : 'down';
-  const id = a[dir] ?? a.down ?? a.side ?? a.up;
-  if (!id) return false;
+  const frame = tokenFrameOf(a, dir, now, walking);
+  if (!frame) return false;
+  const sheetId = frame.sheet ? frame.id : undefined;
+  const id = frame.id;
   const img = imageOf(id);
   if (!img) return false;
   const v = img as { naturalWidth?: number; naturalHeight?: number; width?: number; height?: number };
   const iw = v.naturalWidth ?? v.width ?? 0, ih = v.naturalHeight ?? v.height ?? 0;
   if (!iw || !ih) return false;
+
+  const srcW = iw / frame.cols;
+  const srcX = frame.col * srcW;
+
   const h = Math.min(6, a.height ?? 2) * CS * s;
-  const w = (h * iw) / ih;
+  const w = (h * (srcW / ih));
+  // 没走图的时候：走起来颠一下，站着微微呼吸。有走图就交给帧。
+  const bob = sheetId
+    ? 0
+    : walking
+      ? -Math.abs(Math.sin(now * 0.012)) * 1.6 * s
+      : Math.sin(now * 0.0022) * 0.7 * s;
   ctx.save();
-  if (t.facing === '西') {
-    ctx.translate(cx, cy);
-    ctx.scale(-1, 1);
-    ctx.drawImage(img, -w / 2, -h, w, h);
-  } else {
-    ctx.drawImage(img, cx - w / 2, cy - h, w, h);
-  }
+  ctx.translate(cx, cy + bob);
+  if (t.facing === '西') ctx.scale(-1, 1);
+  ctx.drawImage(img, srcX, 0, srcW, ih, -w / 2, -h, w, h);
   ctx.restore();
   return true;
 }

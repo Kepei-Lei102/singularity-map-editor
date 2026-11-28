@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { CS } from '../core/util';
 import { setUI, useWorld } from '../core/store';
-import { clearObjectTexture, setMapWallSkin, setObjectArtHeight, setObjectFrontTexture, setObjectShadow, setObjectTexture, setTokenArt } from '../runtime/actions';
+import { clearObjectTexture, setMapWallSkin, setObjectArtHeight, setObjectFrontTexture, setObjectShadow, setObjectTexture, setTokenArt, setTokenWalkSettings, setTokenWalkSheet } from '../runtime/actions';
 import { useBlobUrl } from '../runtime/media';
 import { subscribeTexture, textureImage, textureRevision } from '../scene/texture';
 import { drawVolumeObject, drawWallFragment, isVolume, volumeGeom } from '../scene/volume';
@@ -13,7 +13,7 @@ import type { ArchitectureFragment, GameMap, MapObject, TextureFit, Token, WallS
 
 const WALL_ROW = '__wall__';
 const TOKEN_PREFIX = '__tok__:';
-type PickSlot = 'top' | 'front' | 'wall' | 'wall-top' | 'shadow' | 'tok-down' | 'tok-up' | 'tok-side';
+type PickSlot = 'top' | 'front' | 'wall' | 'wall-top' | 'shadow' | 'tok-down' | 'tok-up' | 'tok-side' | 'tok-walk-down' | 'tok-walk-up' | 'tok-walk-side';
 
 function Thumb({ id }: { id: string }) {
   const url = useBlobUrl(id);
@@ -49,6 +49,12 @@ export function ArtStudio({ map }: { map: GameMap }) {
     if (pick === 'wall') { setMapWallSkin(map.id, { mediaId }); setPick(null); return; }
     if (pick === 'wall-top') { setMapWallSkin(map.id, { topMediaId: mediaId }); setPick(null); return; }
     if (pick === 'shadow') { if (obj) setObjectShadow(map.id, obj.id, { mediaId }); setPick(null); return; }
+    if (pick?.startsWith('tok-walk-') && token) {
+      const dir = pick === 'tok-walk-down' ? 'down' : pick === 'tok-walk-up' ? 'up' : 'side';
+      setTokenWalkSheet(map.id, token.id, dir, mediaId);
+      setPick(null);
+      return;
+    }
     if (pick?.startsWith('tok-') && token) {
       const dir = pick === 'tok-down' ? 'down' : pick === 'tok-up' ? 'up' : 'side';
       setTokenArt(map.id, token.id, { [dir]: mediaId });
@@ -278,6 +284,25 @@ function TokenSlots({ map, token, pick, setPick, images, choose, world }: {
       {slot('up', '背面（朝北）', '背对镜头。')}
       {slot('side', '侧面（东/西）', '只画朝东一张，朝西自动水平镜像。')}
       <div className="art-slot">
+        <div className="art-slot-head">走图（横向帧条）<span className="muted">{art?.walk?.cols ?? 4} 帧 / {art?.walk?.fps ?? 8} fps</span></div>
+        {(['down', 'up', 'side'] as const).map((k) => (
+          <div key={k} className="art-walk-row">
+            <span>{k === 'down' ? '正面' : k === 'up' ? '背面' : '侧面'}</span>
+            <span className="muted">{nameOf(art?.walk?.[k])}</span>
+            <button className="small" onClick={() => setPick(pick === `tok-walk-${k}` ? null : (`tok-walk-${k}` as PickSlot))}>选图</button>
+            {art?.walk?.[k] && <button className="danger small" onClick={() => setTokenWalkSheet(map.id, token.id, k, null)}>摘掉</button>}
+          </div>
+        ))}
+        <div className="art-triple">
+          <label>帧数<input className="art-num" type="number" step="1" min="1" max="12" value={art?.walk?.cols ?? 4}
+            onChange={(e) => setTokenWalkSettings(map.id, token.id, { cols: Number(e.target.value) })} /></label>
+          <label>fps<input className="art-num" type="number" step="1" min="1" max="30" value={art?.walk?.fps ?? 8}
+            onChange={(e) => setTokenWalkSettings(map.id, token.id, { fps: Number(e.target.value) })} /></label>
+        </div>
+        <div className="hint">每个方向一张横条，引擎按帧数等分横切。没有走图时，走动只上下颠一颠。</div>
+      </div>
+
+      <div className="art-slot">
         <div className="art-slot-head">画出来多高（格）</div>
         <input className="art-num" type="number" step="0.1" min="0.5" max="6"
           value={art?.height ?? 2}
@@ -286,7 +311,7 @@ function TokenSlots({ map, token, pick, setPick, images, choose, world }: {
       </div>
       {pick?.startsWith('tok-') && (
         <div className="art-picker">
-          <div className="art-slot-head">从媒体库选立绘</div>
+          <div className="art-slot-head">从媒体库选{pick?.startsWith('tok-walk-') ? '走图帧条' : '立绘'}</div>
           {images.length === 0 && <div className="hint">媒体库里还没有图片。去「媒体库」标签上传。</div>}
           <div className="art-media-grid">
             {images.map((m) => (

@@ -1538,6 +1538,31 @@ export function setObjectTexture(mapId: string, objectId: string, mediaId: strin
   return id;
 }
 
+/** 给某个方向配走图帧条（横向并排）；传 null 摘掉这个方向。 */
+export function setTokenWalkSheet(mapId: string, tokenId: string, dir: 'down' | 'up' | 'side', mediaId: string | null) {
+  update((d) => {
+    const t = findMap(d, mapId)?.tokens.find((x) => x.id === tokenId);
+    if (!t || !t.art) return;
+    const walk = { ...(t.art.walk ?? {}) };
+    if (mediaId) walk[dir] = mediaId; else delete walk[dir];
+    if (!walk.down && !walk.up && !walk.side) delete t.art.walk;
+    else t.art.walk = walk;
+  });
+}
+
+/** 走图的帧数和速度。帧数按帧条横向切几份，默认 4。 */
+export function setTokenWalkSettings(mapId: string, tokenId: string, patch: { cols?: number; fps?: number }) {
+  update((d) => {
+    const t = findMap(d, mapId)?.tokens.find((x) => x.id === tokenId);
+    if (!t || !t.art) return;
+    const walk = { ...(t.art.walk ?? {}) };
+    if (patch.cols !== undefined) walk.cols = Math.max(1, Math.min(12, Math.round(patch.cols)));
+    if (patch.fps !== undefined) walk.fps = Math.max(1, Math.min(30, Math.round(patch.fps)));
+    if (!walk.down && !walk.up && !walk.side) delete t.art.walk;
+    else t.art.walk = walk;
+  });
+}
+
 /** 给物件配影子层；传 { mediaId: null } 摘掉，回到引擎画的椭圆。 */
 export function setObjectShadow(mapId: string, objectId: string, patch: Partial<{ mediaId: string | null; dx: number; dy: number; h: number }>) {
   update((d) => {

@@ -117,6 +117,13 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
 
   // 有标记时，每 10 秒重画一次（标记按真实时间变淡）
   const [tick, setTick] = useState(0);
+  // 棋子有立绘就每 120ms 重画一次，让 idle / 走图动起来（12fps 足够，走图默认 8fps）。
+  const animatedTokens = map.tokens.some((t) => !!t.art);
+  useEffect(() => {
+    if (!animatedTokens) return;
+    const id = window.setInterval(() => setTick((n) => n + 1), 120);
+    return () => window.clearInterval(id);
+  }, [animatedTokens, map.id]);
   const hasMarks = world.marks.some((k) => k.mapId === map.id);
   const marks = useMemo(() => world.marks.filter((k) => k.mapId === map.id), [world.marks, map.id]);
   useEffect(() => {

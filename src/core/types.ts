@@ -246,6 +246,11 @@ export interface TokenArt {
   down?: Id;
   up?: Id;
   side?: Id;
+  /**
+   * 走图：每个方向一张**横向并排**的帧条（默认 4 帧），朝西用侧面那张镜像。
+   * 没有走图时，走动只用静态帧上下颠一颠。
+   */
+  walk?: { down?: Id; up?: Id; side?: Id; cols?: number; fps?: number };
   /** 画出来多高，格；默认 2。 */
   height?: number;
 }
