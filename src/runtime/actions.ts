@@ -1538,6 +1538,24 @@ export function setObjectTexture(mapId: string, objectId: string, mediaId: strin
   return id;
 }
 
+/** 给物件配影子层；传 { mediaId: null } 摘掉，回到引擎画的椭圆。 */
+export function setObjectShadow(mapId: string, objectId: string, patch: Partial<{ mediaId: string | null; dx: number; dy: number; h: number }>) {
+  update((d) => {
+    const o = findMap(d, mapId)?.objects.find((x) => x.id === objectId);
+    if (!o) return;
+    if (patch.mediaId === null) { delete o.shadow; return; }
+    const prev = o.shadow;
+    const mediaId = patch.mediaId ?? prev?.mediaId;
+    if (!mediaId) return;
+    o.shadow = {
+      mediaId,
+      dx: Math.max(-2, Math.min(2, Math.round((patch.dx ?? prev?.dx ?? 0) * 100) / 100)),
+      dy: Math.max(-2, Math.min(2, Math.round((patch.dy ?? prev?.dy ?? 0.02) * 100) / 100)),
+      h: Math.max(0.05, Math.min(2, Math.round((patch.h ?? prev?.h ?? 0.35) * 100) / 100)),
+    };
+  });
+}
+
 /** 给棋子配立绘。patch 只改传进来的那几项；三项都空了就整个删掉。 */
 export function setTokenArt(mapId: string, tokenId: string, patch: Partial<{ down: string | null; up: string | null; side: string | null; height: number }>) {
   update((d) => {

@@ -541,3 +541,7 @@ label.check.off { opacity: 0.45; }
 .recap-flow .flow-panel { flex: 1 1 auto; height: auto !important; border-top: 0; }
 .recap-log .log { max-height: none; }
 .art-prev-wide canvas { width: 640px; height: 420px; }
+
+.art-triple { display: flex; gap: 8px; margin-top: 6px; }
+.art-triple label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--muted); }
+.art-triple input.art-num { width: 84px; }

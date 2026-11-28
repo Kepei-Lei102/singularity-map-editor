@@ -109,11 +109,29 @@ export function drawVolumeObject(
     return;
   }
 
-  // 落地影：光从左上，影往右下。不用 shadowBlur（300 物件每帧模糊会掉帧）。
-  ctx.fillStyle = 'rgba(0,0,0,0.26)';
-  ctx.beginPath();
-  ctx.ellipse(cx + g.wallH * 0.14, g.base + 1, w * 0.52, Math.max(3, CS * 0.16 + g.wallH * 0.04), 0, 0, Math.PI * 2);
-  ctx.fill();
+  // 落地影：光从左上，影往右下。有影子层就贴影子层，没有才画椭圆。
+  // 不用 shadowBlur：几百个物件每帧模糊会掉帧。
+  const sh = o.shadow;
+  const shImg = sh?.mediaId && imageOf ? imageOf(sh.mediaId) : null;
+  const shSize = shImg ? imageSize(shImg) : { w: 0, h: 0 };
+  if (shImg && shSize.w > 0) {
+    ctx.save();
+    ctx.globalAlpha *= alpha;
+    ctx.drawImage(
+      shImg,
+      g.L + (sh!.dx ?? 0) * CS,
+      g.base + (sh!.dy ?? 0) * CS,
+      w,
+      Math.max(2, (sh!.h ?? 0.35) * CS),
+    );
+    ctx.restore();
+  } else {
+    // 贴住脚底：椭圆上沿压在 base 上，别飘在下面
+    ctx.fillStyle = 'rgba(0,0,0,0.26)';
+    ctx.beginPath();
+    ctx.ellipse(cx + w * 0.03, g.base - CS * 0.02, w * 0.5, Math.max(2.5, CS * 0.13 + g.wallH * 0.015), 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   // 顶面：脚印在俯角下压扁后整体抬高 wallH
   const topY = g.base - g.wallH - g.topH;

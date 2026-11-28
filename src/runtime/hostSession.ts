@@ -170,6 +170,8 @@ export function playerWorld(w: World, mapId: string | null = w.playerMapId, pcId
     ...(pm?.seen.objects ?? []).filter((r) => !r.ghost).flatMap((r) => r.texture ? [r.texture.mediaId] : []),
     // 棋子立绘也是要发给玩家的素材，不然玩家端只有圆盘
     ...(pm?.tokens ?? []).flatMap((t) => t.art ? [t.art.down, t.art.up, t.art.side] : []).filter((id): id is string => !!id),
+    // 影子层也是素材
+    ...(pm?.objects ?? []).flatMap((o) => o.shadow?.mediaId ? [o.shadow.mediaId] : []),
   ]);
   const clues: PlayerClue[] = valid ? w.maps.flatMap(m => m.objects.flatMap(o => o.secrets.flatMap(s => {
     const r = s.revealed;

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { CS } from '../core/util';
 import { setUI, useWorld } from '../core/store';
-import { clearObjectTexture, setMapWallSkin, setObjectArtHeight, setObjectFrontTexture, setObjectTexture, setTokenArt } from '../runtime/actions';
+import { clearObjectTexture, setMapWallSkin, setObjectArtHeight, setObjectFrontTexture, setObjectShadow, setObjectTexture, setTokenArt } from '../runtime/actions';
 import { useBlobUrl } from '../runtime/media';
 import { subscribeTexture, textureImage, textureRevision } from '../scene/texture';
 import { drawVolumeObject, drawWallFragment, isVolume, volumeGeom } from '../scene/volume';
@@ -13,7 +13,7 @@ import type { ArchitectureFragment, GameMap, MapObject, TextureFit, Token, WallS
 
 const WALL_ROW = '__wall__';
 const TOKEN_PREFIX = '__tok__:';
-type PickSlot = 'top' | 'front' | 'wall' | 'tok-down' | 'tok-up' | 'tok-side';
+type PickSlot = 'top' | 'front' | 'wall' | 'shadow' | 'tok-down' | 'tok-up' | 'tok-side';
 
 function Thumb({ id }: { id: string }) {
   const url = useBlobUrl(id);
@@ -47,6 +47,7 @@ export function ArtStudio({ map }: { map: GameMap }) {
 
   const choose = (mediaId: string) => {
     if (pick === 'wall') { setMapWallSkin(map.id, { mediaId }); setPick(null); return; }
+    if (pick === 'shadow') { if (obj) setObjectShadow(map.id, obj.id, { mediaId }); setPick(null); return; }
     if (pick?.startsWith('tok-') && token) {
       const dir = pick === 'tok-down' ? 'down' : pick === 'tok-up' ? 'up' : 'side';
       setTokenArt(map.id, token.id, { [dir]: mediaId });
@@ -153,9 +154,28 @@ export function ArtStudio({ map }: { map: GameMap }) {
               <div className="hint">物理高度 {obj.height}m。画出来多高由这里定，和物理高度脱钩，上限 6 格。</div>
             </div>
 
+            <div className="art-slot">
+              <div className="art-slot-head">影子层<span className="muted">{obj.shadow ? (world.media.find((m) => m.id === obj.shadow!.mediaId)?.name ?? obj.shadow.mediaId) : '未设置（画椭圆）'}</span></div>
+              <div className="inline">
+                <button className="small" onClick={() => setPick(pick === 'shadow' ? null : 'shadow')}>选图</button>
+                {obj.shadow && <button className="danger small" onClick={() => setObjectShadow(map.id, obj.id, { mediaId: null })}>摘掉</button>}
+              </div>
+              {obj.shadow && (
+                <div className="art-triple">
+                  <label>横移<input className="art-num" type="number" step="0.01" value={obj.shadow.dx ?? 0}
+                    onChange={(e) => setObjectShadow(map.id, obj.id, { dx: Number(e.target.value) })} /></label>
+                  <label>下移<input className="art-num" type="number" step="0.01" value={obj.shadow.dy ?? 0.02}
+                    onChange={(e) => setObjectShadow(map.id, obj.id, { dy: Number(e.target.value) })} /></label>
+                  <label>高<input className="art-num" type="number" step="0.05" value={obj.shadow.h ?? 0.35}
+                    onChange={(e) => setObjectShadow(map.id, obj.id, { h: Number(e.target.value) })} /></label>
+                </div>
+              )}
+              <div className="hint">贴在脚底下的一条软影，比椭圆更贴地。没有就用引擎画的椭圆。</div>
+            </div>
+
             {pick && pick !== 'wall' && !pick.startsWith('tok-') && (
               <div className="art-picker">
-                <div className="art-slot-head">从媒体库选{pick === 'top' ? '顶视图' : '立面图'}</div>
+                <div className="art-slot-head">从媒体库选{pick === 'top' ? '顶视图' : pick === 'front' ? '立面图' : '影子层'}</div>
                 {images.length === 0 && <div className="hint">媒体库里还没有图片。去「媒体库」标签上传。</div>}
                 <div className="art-media-grid">
                   {images.map((m) => (

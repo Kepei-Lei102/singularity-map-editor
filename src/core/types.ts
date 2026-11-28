@@ -135,6 +135,16 @@ export interface ObjectInteraction {
 }
 
 /** kind=zone 是不可见的触发区：玩家看不到，用来挂"走进来就播"的媒体或隐藏信息。 */
+/** 影子层：贴在物件脚底下的一条软影，比引擎的椭圆更贴。 */
+export interface ShadowSpec {
+  mediaId: Id;
+  /** 相对脚印左下角的偏移，格。默认 0。 */
+  dx?: number;
+  dy?: number;
+  /** 影子的高度，格；默认 0.35。 */
+  h?: number;
+}
+
 export interface MapObject {
   id: Id;
   kind: 'object' | 'zone';
@@ -148,6 +158,8 @@ export interface MapObject {
   height: number; // 米。2.5D：同层物件的高度
   /** 假俯视下这件的立面画多高（格）。不填按 height 米数换算；填了美术说了算。 */
   artHeight?: number;
+  /** 影子层；没有就用引擎画的椭圆。 */
+  shadow?: ShadowSpec;
   color: string;
   icon: string;
   identity?: { party?: boolean; recipients?: Id[] }; // 名称/图标辨识，独立于视野共享
