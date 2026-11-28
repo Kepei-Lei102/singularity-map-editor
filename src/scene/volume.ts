@@ -227,9 +227,14 @@ export function drawWallFragment(
   ctx.save();
   ctx.globalAlpha *= alpha * (glass ? 0.55 : 1);
 
-  // 顶面（墙顶），比正面亮一档；有墙皮时用暖灰，别像金属板
-  ctx.fillStyle = glass ? '#9fe4f5' : door ? '#a37c4c' : img ? '#565b50' : '#5a5d66';
-  ctx.fillRect(L, topY, w, topH);
+  // 顶面（墙顶）：有墙顶素材就铺素材，没有就深灰/暖灰的色块。
+  const topImg = !glass && !door && skin?.topMediaId && imageOf ? imageOf(skin.topMediaId) : null;
+  if (topImg) {
+    ctx.drawImage(topImg, L, topY, w, Math.max(1, topH));
+  } else {
+    ctx.fillStyle = glass ? '#9fe4f5' : door ? '#a37c4c' : img ? '#565b50' : '#5a5d66';
+    ctx.fillRect(L, topY, w, topH);
+  }
 
   // 正面：有墙皮铺墙皮，没有就色块
   const size = img ? imageSize(img) : { w: 0, h: 0 };

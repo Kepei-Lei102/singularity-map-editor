@@ -13,7 +13,7 @@ import type { ArchitectureFragment, GameMap, MapObject, TextureFit, Token, WallS
 
 const WALL_ROW = '__wall__';
 const TOKEN_PREFIX = '__tok__:';
-type PickSlot = 'top' | 'front' | 'wall' | 'shadow' | 'tok-down' | 'tok-up' | 'tok-side';
+type PickSlot = 'top' | 'front' | 'wall' | 'wall-top' | 'shadow' | 'tok-down' | 'tok-up' | 'tok-side';
 
 function Thumb({ id }: { id: string }) {
   const url = useBlobUrl(id);
@@ -47,6 +47,7 @@ export function ArtStudio({ map }: { map: GameMap }) {
 
   const choose = (mediaId: string) => {
     if (pick === 'wall') { setMapWallSkin(map.id, { mediaId }); setPick(null); return; }
+    if (pick === 'wall-top') { setMapWallSkin(map.id, { topMediaId: mediaId }); setPick(null); return; }
     if (pick === 'shadow') { if (obj) setObjectShadow(map.id, obj.id, { mediaId }); setPick(null); return; }
     if (pick?.startsWith('tok-') && token) {
       const dir = pick === 'tok-down' ? 'down' : pick === 'tok-up' ? 'up' : 'side';
@@ -212,6 +213,15 @@ function WallSlots({ map, pick, setPick, images, choose, world }: {
       </div>
 
       <div className="art-slot">
+        <div className="art-slot-head">墙顶<span className="muted">{skin?.topMediaId ? (world.media.find((m) => m.id === skin.topMediaId)?.name ?? skin.topMediaId) : '未设置（深灰）'}</span></div>
+        <div className="inline">
+          <button className="small" onClick={() => setPick(pick === 'wall-top' ? null : 'wall-top')}>选图</button>
+          {skin?.topMediaId && <button className="danger small" onClick={() => setMapWallSkin(map.id, { topMediaId: null })}>摘掉</button>}
+        </div>
+        <div className="hint">墙顶那条窄面——你看见的“墙厚”。素材横向一整条，按墙长拉伸。</div>
+      </div>
+
+      <div className="art-slot">
         <div className="art-slot-head">端头宽（像素）</div>
         <input className="art-num" type="number" step="1" min="0" max="512"
           value={skin?.cap ?? 24}
@@ -227,9 +237,9 @@ function WallSlots({ map, pick, setPick, images, choose, world }: {
         <div className="hint">默认 1.6 格。墙皮比这个高或矮，改这里。</div>
       </div>
 
-      {pick === 'wall' && (
+      {(pick === 'wall' || pick === 'wall-top') && (
         <div className="art-picker">
-          <div className="art-slot-head">从媒体库选墙皮</div>
+          <div className="art-slot-head">从媒体库选{pick === 'wall' ? '墙皮' : '墙顶'}</div>
           {images.length === 0 && <div className="hint">媒体库里还没有图片。去「媒体库」标签上传。</div>}
           <div className="art-media-grid">
             {images.map((m) => (

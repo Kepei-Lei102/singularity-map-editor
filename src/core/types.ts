@@ -42,6 +42,8 @@ export interface TextureSpec {
 /** 一张墙皮的立面带：左右端头按像素裁切，中段横向拉伸（九宫格只做横向）。 */
 export interface WallSkin {
   mediaId: Id;
+  /** 墙顶那条窄面的素材；没有就用深灰的色块。 */
+  topMediaId?: Id;
   /** 素材里左右端头的像素宽，默认 24。 */
   cap?: number;
   /** 立面高，格；默认 1.6。 */

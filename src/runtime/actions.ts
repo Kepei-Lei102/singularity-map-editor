@@ -1576,16 +1576,22 @@ export function setTokenArt(mapId: string, tokenId: string, patch: Partial<{ dow
 }
 
 /** 整张图共用一张墙皮。传 null 摘掉（回到色块墙）。 */
-export function setMapWallSkin(mapId: string, skin: { mediaId: string | null; cap?: number; height?: number }) {
+export function setMapWallSkin(mapId: string, skin: { mediaId?: string | null; topMediaId?: string | null; cap?: number; height?: number }) {
   update((d) => {
     const m = findMap(d, mapId); if (!m) return;
-    if (!skin.mediaId) { delete m.wallSkin; return; }
+    // 正面摘掉＝整张墙皮没了；只改墙顶时不删。
+    if (skin.mediaId === null) { delete m.wallSkin; return; }
     const prev = m.wallSkin;
-    m.wallSkin = {
-      mediaId: skin.mediaId,
+    const mediaId = skin.mediaId ?? prev?.mediaId;
+    if (!mediaId) return;
+    const next: typeof m.wallSkin = {
+      mediaId,
       cap: Math.max(0, Math.min(512, Math.round(skin.cap ?? prev?.cap ?? 24))),
       height: Math.max(0.2, Math.min(6, Math.round((skin.height ?? prev?.height ?? 1.6) * 100) / 100)),
     };
+    const top = skin.topMediaId === null ? undefined : (skin.topMediaId ?? prev?.topMediaId);
+    if (top) next!.topMediaId = top;
+    m.wallSkin = next;
   });
 }
 
