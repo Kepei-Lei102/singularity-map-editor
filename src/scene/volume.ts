@@ -56,6 +56,40 @@ export function tokenDepthScale(y: number, mapH: number): number {
   return 0.88 + 0.24 * t;
 }
 
+/** 生图素材经常带一圈透明边。按不透明区域算一次 bbox 并缓存，画的时候按内容区拉伸：
+ *  否则顶视图会在脚印里缩一圈、立面上沿会留一条底色带——看起来就是"没贴墙 / 没落地"。 */
+const contentRects = new Map<string, { x: number; y: number; w: number; h: number }>();
+function contentRect(key: string | undefined, img: CanvasImageSource): { x: number; y: number; w: number; h: number } | null {
+  const size = imageSize(img);
+  if (!key || size.w <= 0 || size.h <= 0) return null;
+  const cached = contentRects.get(key);
+  if (cached) return cached;
+  let rect = { x: 0, y: 0, w: size.w, h: size.h };
+  if (typeof document !== 'undefined') {
+    try {
+      const cv = document.createElement('canvas');
+      cv.width = size.w; cv.height = size.h;
+      const cx = cv.getContext('2d', { willReadFrequently: true });
+      if (cx) {
+        cx.drawImage(img, 0, 0);
+        const d = cx.getImageData(0, 0, size.w, size.h).data;
+        let x0 = size.w, y0 = size.h, x1 = -1, y1 = -1;
+        for (let y = 0; y < size.h; y++) {
+          for (let x = 0; x < size.w; x++) {
+            if (d[(y * size.w + x) * 4 + 3] > 8) {
+              if (x < x0) x0 = x; if (x > x1) x1 = x;
+              if (y < y0) y0 = y; if (y > y1) y1 = y;
+            }
+          }
+        }
+        if (x1 >= x0 && y1 >= y0) rect = { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+      }
+    } catch { /* 拿不到像素就退回整张 */ }
+  }
+  contentRects.set(key, rect);
+  return rect;
+}
+
 function paintTexture(
   ctx: CanvasRenderingContext2D, img: CanvasImageSource, texture: TextureSpec,
   x: number, y: number, w: number, h: number,
@@ -122,7 +156,7 @@ export function drawVolumeObject(
   const shSize = shImg ? imageSize(shImg) : { w: 0, h: 0 };
   if (shImg && shSize.w > 0) {
     ctx.save();
-    ctx.globalAlpha *= alpha;
+    ctx.globalAlpha *= alpha * 0.30;
     ctx.drawImage(
       shImg,
       g.L + (sh!.dx ?? 0) * CS,
@@ -139,17 +173,17 @@ export function drawVolumeObject(
     ctx.fill();
   }
 
-  // 接触暗部：贴着 base 的一条很窄的暗带。软影说明"附近有东西"，这条才说明"脚踩在地上"。
+  // 接触暗部：贴 base 的一条窄带，1–2px 深。软影说明"附近有东西"，这条才说明"脚踩在地上"。
+  // 别做成边界可辨的椭圆——那会给出"物件和影子之间有距离"的反向线索。
   ctx.save();
   ctx.globalAlpha *= alpha;
-  const contactH = Math.max(1.5, CS * 0.12);
-  ctx.fillStyle = 'rgba(0,0,0,0.30)';
+  ctx.fillStyle = 'rgba(0,0,0,0.08)';
   ctx.beginPath();
-  ctx.ellipse(cx, g.base + contactH * 0.35, w * 0.44, contactH * 0.5, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, g.base + 1, w * 0.5, Math.max(1.5, CS * 0.06), 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = 'rgba(0,0,0,0.18)';
+  ctx.fillStyle = 'rgba(0,0,0,0.22)';
   ctx.beginPath();
-  ctx.ellipse(cx, g.base + contactH * 0.5, w * 0.5, contactH * 0.65, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, g.base + 0.5, w * 0.465, Math.max(1, CS * 0.028), 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 
@@ -159,10 +193,18 @@ export function drawVolumeObject(
   ctx.fillRect(g.L, topY, w, g.topH);
   ctx.fillStyle = 'rgba(255,255,255,0.16)';
   ctx.fillRect(g.L, topY, w, g.topH);
-  if (img && texture) paintTexture(ctx, img, texture, g.L + 1, topY + 1, w - 2, g.topH - 2);
+  if (img && texture) {
+    const cr = contentRect(texture.mediaId, img);
+    if (cr) {
+      ctx.save();
+      ctx.globalAlpha *= Math.max(0, Math.min(1, texture.opacity ?? 1));
+      ctx.drawImage(img, cr.x, cr.y, cr.w, cr.h, g.L + 1, topY + 1, w - 2, g.topH - 2);
+      ctx.restore();
+    } else paintTexture(ctx, img, texture, g.L + 1, topY + 1, w - 2, g.topH - 2);
+  }
   // 顶面后沿压一条暗线：没有它，顶面就是一整块平色，读不出"这是个厚度"
-  ctx.fillStyle = 'rgba(0,0,0,0.14)';
-  ctx.fillRect(g.L, topY, w, Math.max(1, CS * 0.05));
+  ctx.fillStyle = 'rgba(0,0,0,0.05)';
+  ctx.fillRect(g.L, topY, w, Math.max(1, CS * 0.03));
 
   // 正面墙：有立面图就铺图，没有才用色块+渐变
   const wallY = g.base - g.wallH;
@@ -175,7 +217,9 @@ export function drawVolumeObject(
     ctx.beginPath();
     ctx.rect(g.L, wallY, w, g.wallH);
     ctx.clip();
-    ctx.drawImage(frontImg, g.L, wallY, w, g.wallH);
+    const cr = contentRect(texture?.frontMediaId, frontImg);
+    if (cr) ctx.drawImage(frontImg, cr.x, cr.y, cr.w, cr.h, g.L, wallY, w, g.wallH);
+    else ctx.drawImage(frontImg, g.L, wallY, w, g.wallH);
     ctx.restore();
   } else {
     ctx.fillStyle = o.color;
@@ -194,7 +238,12 @@ export function drawVolumeObject(
   }
 
   // 正立面底部压暗：贴着地面的最后 5–6px 要沉下去，不然像贴纸
-  const foot = Math.max(2, Math.min(g.wallH * 0.14, CS * 0.22));
+  // 正立面整体压暗：顶面亮、立面暗，读起来才是一个有朝向的箱体
+  ctx.fillStyle = 'rgba(0,0,0,0.08)';
+  ctx.fillRect(g.L, g.base - g.wallH, w, g.wallH);
+
+  // 底边暗部按这个物件自己的立面高算（床立面只有 19px，不能跟柜子用同一个 6px）
+  const foot = Math.max(1.5, Math.min(g.wallH * 0.10, CS * 0.125));
   // 测试用的假 ctx 没有渐变，退回纯色（和上面立面色块的处理一致）
   const footShade = typeof ctx.createLinearGradient === 'function'
     ? ctx.createLinearGradient(0, g.base - foot, 0, g.base) as CanvasGradient | undefined
@@ -205,7 +254,7 @@ export function drawVolumeObject(
     ctx.fillStyle = footShade;
     ctx.fillRect(g.L, g.base - foot, w, foot);
   } else {
-    ctx.fillStyle = 'rgba(0,0,0,0.16)';
+    ctx.fillStyle = 'rgba(0,0,0,0.12)';
     ctx.fillRect(g.L, g.base - foot, w, foot);
   }
 
