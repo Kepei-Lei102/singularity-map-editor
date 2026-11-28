@@ -11,6 +11,12 @@ import type { ArchitectureFragment, MapObject, TextureSpec, WallSkin } from '../
 
 /** 俯角的正弦：地面不压缩，只压顶面的进深（≈60°）。 */
 export const VIEW_SIN = 0.87;
+/**
+ * 顶面进深系数。地面格子是方的、没有压扁，所以深度必须 1:1；
+ * 用 0.87 压扁顶面会让物件后沿永远比脚印后边短 h*CS*(1-0.87)≈4px/格，
+ * 贴墙时就有一条缝，"看着没贴墙"。3/4 的观感交给正立面，深度不再打折。
+ */
+export const TOP_DEPTH = 1;
 /** 1 米画多高（zoom=1 的 px）：按 0.75 米/格折算成 0.75 格，不做物理换算。 */
 const PX_PER_M = CS * 0.75;
 const MIN_WALL = CS * 0.2;
@@ -40,7 +46,7 @@ export function volumeGeom(o: MapObject): VolumeGeom {
   const wallH = art && art > 0
     ? Math.min(art, 6) * CS
     : Math.max(MIN_WALL, Math.min(MAX_WALL, Math.min(6, Math.max(0, o.height || 0)) * PX_PER_M));
-  const topH = o.h * CS * VIEW_SIN;
+  const topH = o.h * CS * TOP_DEPTH;
   return { L, R, base, wallH, topH, top: base - wallH - topH };
 }
 
@@ -133,6 +139,20 @@ export function drawVolumeObject(
     ctx.fill();
   }
 
+  // 接触暗部：贴着 base 的一条很窄的暗带。软影说明"附近有东西"，这条才说明"脚踩在地上"。
+  ctx.save();
+  ctx.globalAlpha *= alpha;
+  const contactH = Math.max(1.5, CS * 0.12);
+  ctx.fillStyle = 'rgba(0,0,0,0.30)';
+  ctx.beginPath();
+  ctx.ellipse(cx, g.base + contactH * 0.35, w * 0.44, contactH * 0.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(0,0,0,0.18)';
+  ctx.beginPath();
+  ctx.ellipse(cx, g.base + contactH * 0.5, w * 0.5, contactH * 0.65, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
   // 顶面：脚印在俯角下压扁后整体抬高 wallH
   const topY = g.base - g.wallH - g.topH;
   ctx.fillStyle = o.color;
@@ -140,12 +160,18 @@ export function drawVolumeObject(
   ctx.fillStyle = 'rgba(255,255,255,0.16)';
   ctx.fillRect(g.L, topY, w, g.topH);
   if (img && texture) paintTexture(ctx, img, texture, g.L + 1, topY + 1, w - 2, g.topH - 2);
+  // 顶面后沿压一条暗线：没有它，顶面就是一整块平色，读不出"这是个厚度"
+  ctx.fillStyle = 'rgba(0,0,0,0.14)';
+  ctx.fillRect(g.L, topY, w, Math.max(1, CS * 0.05));
 
   // 正面墙：有立面图就铺图，没有才用色块+渐变
   const wallY = g.base - g.wallH;
   const frontImg = texture?.frontMediaId && imageOf ? imageOf(texture.frontMediaId) : null;
   if (frontImg) {
     ctx.save();
+    // 先垫一层底色：素材万一带透明边，也不会把后面的墙透出来（那看起来像悬空）
+    ctx.fillStyle = o.color;
+    ctx.fillRect(g.L, wallY, w, g.wallH);
     ctx.beginPath();
     ctx.rect(g.L, wallY, w, g.wallH);
     ctx.clip();
@@ -165,6 +191,22 @@ export function drawVolumeObject(
       ctx.fillStyle = shade;
       ctx.fillRect(g.L, wallY, w, g.wallH);
     }
+  }
+
+  // 正立面底部压暗：贴着地面的最后 5–6px 要沉下去，不然像贴纸
+  const foot = Math.max(2, Math.min(g.wallH * 0.14, CS * 0.22));
+  // 测试用的假 ctx 没有渐变，退回纯色（和上面立面色块的处理一致）
+  const footShade = typeof ctx.createLinearGradient === 'function'
+    ? ctx.createLinearGradient(0, g.base - foot, 0, g.base) as CanvasGradient | undefined
+    : undefined;
+  if (footShade && typeof footShade.addColorStop === 'function') {
+    footShade.addColorStop(0, 'rgba(0,0,0,0)');
+    footShade.addColorStop(1, 'rgba(0,0,0,0.26)');
+    ctx.fillStyle = footShade;
+    ctx.fillRect(g.L, g.base - foot, w, foot);
+  } else {
+    ctx.fillStyle = 'rgba(0,0,0,0.16)';
+    ctx.fillRect(g.L, g.base - foot, w, foot);
   }
 
   // 轮廓：让相邻体积分得开
@@ -220,7 +262,7 @@ export function drawWallFragment(
   // 墙皮只给普通墙：玻璃和门有自己的色板，别把墙纸贴到门上。
   const img = !glass && !door && skin?.mediaId && imageOf ? imageOf(skin.mediaId) : null;
   const wallH = (img && skin?.height && skin.height > 0 ? Math.min(6, skin.height) : WALL_CELLS) * CS;
-  const topH = r.h * CS * VIEW_SIN;
+  const topH = r.h * CS * TOP_DEPTH;
   const topY = base - wallH - topH;
   const wallTop = base - wallH;
 
