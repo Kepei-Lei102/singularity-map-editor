@@ -79,7 +79,13 @@ function drawGroups(ctx: CanvasRenderingContext2D, map: GameMap, list: CellGroup
     ctx.beginPath();
     ctx.clip(path);
     ctx.globalAlpha = Math.max(0, Math.min(1, texture.opacity ?? 1));
-    if (texture.fit === 'contain') {
+    const tile = texture.tile ?? 0;
+    if (tile > 0) {
+      // 按 N×N 格重复：地板素材一张图里画 N 块砖，就一块砖一格。
+      const step = tile * CS;
+      for (let ty = dy; ty < dy + dh; ty += step)
+        for (let tx = dx; tx < dx + dw; tx += step) ctx.drawImage(img, tx, ty, step, step);
+    } else if (texture.fit === 'contain') {
       const nw = (img as HTMLImageElement).naturalWidth || 0, nh = (img as HTMLImageElement).naturalHeight || 0;
       if (nw > 0 && nh > 0) {
         const scale = Math.min(dw / nw, dh / nh);

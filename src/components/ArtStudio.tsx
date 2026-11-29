@@ -13,7 +13,7 @@ import type { ArchitectureFragment, GameMap, MapObject, TextureFit, Token, WallS
 
 const WALL_ROW = '__wall__';
 const TOKEN_PREFIX = '__tok__:';
-type PickSlot = 'top' | 'front' | 'wall' | 'wall-top' | 'shadow' | 'tok-down' | 'tok-up' | 'tok-side' | 'tok-walk-down' | 'tok-walk-up' | 'tok-walk-side';
+type PickSlot = 'top' | 'front' | 'wall' | 'wall-top' | 'wall-door' | 'wall-window' | 'shadow' | 'tok-down' | 'tok-up' | 'tok-side' | 'tok-walk-down' | 'tok-walk-up' | 'tok-walk-side';
 
 function Thumb({ id }: { id: string }) {
   const url = useBlobUrl(id);
@@ -48,6 +48,8 @@ export function ArtStudio({ map }: { map: GameMap }) {
   const choose = (mediaId: string) => {
     if (pick === 'wall') { setMapWallSkin(map.id, { mediaId }); setPick(null); return; }
     if (pick === 'wall-top') { setMapWallSkin(map.id, { topMediaId: mediaId }); setPick(null); return; }
+    if (pick === 'wall-door') { setMapWallSkin(map.id, { doorMediaId: mediaId }); setPick(null); return; }
+    if (pick === 'wall-window') { setMapWallSkin(map.id, { windowMediaId: mediaId }); setPick(null); return; }
     if (pick === 'shadow') { if (obj) setObjectShadow(map.id, obj.id, { mediaId }); setPick(null); return; }
     if (pick?.startsWith('tok-walk-') && token) {
       const dir = pick === 'tok-walk-down' ? 'down' : pick === 'tok-walk-up' ? 'up' : 'side';
@@ -215,7 +217,7 @@ function WallSlots({ map, pick, setPick, images, choose, world }: {
           <button className="small" onClick={() => setPick(pick === 'wall' ? null : 'wall')}>选图</button>
           {skin && <button className="danger small" onClick={() => setMapWallSkin(map.id, { mediaId: null })}>摘掉墙皮</button>}
         </div>
-        <div className="hint">一张横条素材，贴在这张图所有墙上。玻璃和门不受影响。</div>
+        <div className="hint">一张横条素材，贴在这张图所有墙上（玻璃和门也先铺它当底，再盖门扇/窗）。</div>
       </div>
 
       <div className="art-slot">
@@ -225,6 +227,24 @@ function WallSlots({ map, pick, setPick, images, choose, world }: {
           {skin?.topMediaId && <button className="danger small" onClick={() => setMapWallSkin(map.id, { topMediaId: null })}>摘掉</button>}
         </div>
         <div className="hint">墙顶那条窄面——你看见的“墙厚”。素材横向一整条，按墙长拉伸。</div>
+      </div>
+
+      <div className="art-slot">
+        <div className="art-slot-head">门扇<span className="muted">{skin?.doorMediaId ? (world.media.find((m) => m.id === skin.doorMediaId)?.name ?? skin.doorMediaId) : '未设置（木色块）'}</span></div>
+        <div className="inline">
+          <button className="small" onClick={() => setPick(pick === 'wall-door' ? null : 'wall-door')}>选图</button>
+          {skin?.doorMediaId && <button className="danger small" onClick={() => setMapWallSkin(map.id, { doorMediaId: null })}>摘掉</button>}
+        </div>
+        <div className="hint">门这一格的立面：底边贴地、上方留过梁，竖向按素材比例，不拉满整段墙。</div>
+      </div>
+
+      <div className="art-slot">
+        <div className="art-slot-head">窗<span className="muted">{skin?.windowMediaId ? (world.media.find((m) => m.id === skin.windowMediaId)?.name ?? skin.windowMediaId) : '未设置（青玻璃）'}</span></div>
+        <div className="inline">
+          <button className="small" onClick={() => setPick(pick === 'wall-window' ? null : 'wall-window')}>选图</button>
+          {skin?.windowMediaId && <button className="danger small" onClick={() => setMapWallSkin(map.id, { windowMediaId: null })}>摘掉</button>}
+        </div>
+        <div className="hint">铺在「玻璃墙」那几段上，每格一扇，窗台抬高。</div>
       </div>
 
       <div className="art-slot">
@@ -243,9 +263,9 @@ function WallSlots({ map, pick, setPick, images, choose, world }: {
         <div className="hint">默认 1.6 格。墙皮比这个高或矮，改这里。</div>
       </div>
 
-      {(pick === 'wall' || pick === 'wall-top') && (
+      {(pick === 'wall' || pick === 'wall-top' || pick === 'wall-door' || pick === 'wall-window') && (
         <div className="art-picker">
-          <div className="art-slot-head">从媒体库选{pick === 'wall' ? '墙皮' : '墙顶'}</div>
+          <div className="art-slot-head">从媒体库选{pick === 'wall' ? '墙皮' : pick === 'wall-top' ? '墙顶' : pick === 'wall-door' ? '门扇' : '窗'}</div>
           {images.length === 0 && <div className="hint">媒体库里还没有图片。去「媒体库」标签上传。</div>}
           <div className="art-media-grid">
             {images.map((m) => (

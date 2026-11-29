@@ -1484,6 +1484,16 @@ export function setCellGroupTexture(mapId: string, groupId: string, mediaId: str
   });
 }
 
+/** 地面贴图按 N×N 格重复；0 表示拉伸整组。 */
+export function setCellGroupTile(mapId: string, groupId: string, tile: number) {
+  update((d) => {
+    const g = findMap(d, mapId)?.groups?.find((x) => x.id === groupId);
+    if (!g?.texture) return;
+    const n = Math.max(0, Math.min(64, Math.round(tile * 100) / 100));
+    if (n > 0) g.texture.tile = n; else delete g.texture.tile;
+  });
+}
+
 export function setCellGroupFit(mapId: string, groupId: string, fit: TextureFit) {
   update((d) => {
     const m = findMap(d, mapId); if (!m) return;
@@ -1601,7 +1611,7 @@ export function setTokenArt(mapId: string, tokenId: string, patch: Partial<{ dow
 }
 
 /** 整张图共用一张墙皮。传 null 摘掉（回到色块墙）。 */
-export function setMapWallSkin(mapId: string, skin: { mediaId?: string | null; topMediaId?: string | null; cap?: number; height?: number }) {
+export function setMapWallSkin(mapId: string, skin: { mediaId?: string | null; topMediaId?: string | null; doorMediaId?: string | null; windowMediaId?: string | null; cap?: number; height?: number }) {
   update((d) => {
     const m = findMap(d, mapId); if (!m) return;
     // 正面摘掉＝整张墙皮没了；只改墙顶时不删。
@@ -1616,6 +1626,10 @@ export function setMapWallSkin(mapId: string, skin: { mediaId?: string | null; t
     };
     const top = skin.topMediaId === null ? undefined : (skin.topMediaId ?? prev?.topMediaId);
     if (top) next!.topMediaId = top;
+    const door = skin.doorMediaId === null ? undefined : (skin.doorMediaId ?? prev?.doorMediaId);
+    if (door) next!.doorMediaId = door;
+    const win = skin.windowMediaId === null ? undefined : (skin.windowMediaId ?? prev?.windowMediaId);
+    if (win) next!.windowMediaId = win;
     m.wallSkin = next;
   });
 }

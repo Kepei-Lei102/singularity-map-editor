@@ -10,7 +10,7 @@ import { CONN_LABEL, TIERS, TIER_LABEL } from '../core/types';
 import {
   deleteMap, duplicateMap, fillEmptyCells, findMap, giveMapKnowledge, reshapeMaps, setVisionMode, findObj, fireAttach, hideSecret, itemsAt, jumpTo, resizeMap, revealSecret,
   revealObjectIdentity, hideObjectIdentity, sameSel, setObjectEnabled, setObjectState, setObjectStates, resetRoom, applyRoomLayout, moveSlidingObject, deleteMapObject,
-  addCellGroup, deleteCellGroup, renameCellGroup, setCellGroupTexture, setCellGroupFit, setCellGroupOpacity, setCellGroupZ, setObjectTexture, clearObjectTexture, offerDeleteOrphanBlob,
+  addCellGroup, deleteCellGroup, renameCellGroup, setCellGroupTexture, setCellGroupFit, setCellGroupTile, setCellGroupOpacity, setCellGroupZ, setObjectTexture, clearObjectTexture, offerDeleteOrphanBlob,
 } from '../runtime/actions';
 import { checkSlidingMove, seesSlidingObject, slidingPuzzleForObject } from '../scene/sliding';
 import { CELL_METERS, nearestPc, type Nearest } from '../scene/perception';
@@ -154,7 +154,9 @@ function CellGroups({ world, map, ui, editable }: { world: World; map: GameMap; 
             <option value="fill">铺满整组</option>
             <option value="contain">完整放进整组</option>
           </select></Row>
+          <Row label="重复（格）"><Num value={group.texture?.tile ?? 0} step={1} min={0} max={64} onChange={(v) => setCellGroupTile(map.id, group.id, v)} /></Row>
           <Row label="不透明度"><Num value={group.texture?.opacity ?? 1} step={0.1} min={0} max={1} onChange={(v) => setCellGroupOpacity(map.id, group.id, v)} /></Row>
+          <div className="hint">「重复」填几，贴图就按几格一小块平铺；0 = 拉伸整组。地板一般填素材里画了几块砖。</div>
           <div className="hint">用「分组贴图」拖：Shift 擦掉。一次拖动只算一步撤销。</div>
         </div>
       )}

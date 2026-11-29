@@ -351,28 +351,31 @@ export function drawWallFragment(
   }
   const glass = r.material === 'glass';
   const door = r.material === 'door';
-  // 墙皮只给普通墙：玻璃和门有自己的色板，别把墙纸贴到门上。
-  const img = !glass && !door && skin?.mediaId && imageOf ? imageOf(skin.mediaId) : null;
-  const wallH = (img && skin?.height && skin.height > 0 ? Math.min(6, skin.height) : WALL_CELLS) * CS;
+  // 墙皮当底：门和窗都贴在墙上，所以三种材质都先铺墙皮，再往上盖门扇/窗。
+  const wallImg = skin?.mediaId && imageOf ? imageOf(skin.mediaId) : null;
+  const doorImg = door && skin?.doorMediaId && imageOf ? imageOf(skin.doorMediaId) : null;
+  const winImg = glass && skin?.windowMediaId && imageOf ? imageOf(skin.windowMediaId) : null;
+  const wallH = (wallImg && skin?.height && skin.height > 0 ? Math.min(6, skin.height) : WALL_CELLS) * CS;
   const topH = r.h * CS * TOP_DEPTH;
   const topY = base - wallH - topH;
   const wallTop = base - wallH;
 
   ctx.save();
-  ctx.globalAlpha *= alpha * (glass ? 0.55 : 1);
+  // 玻璃没有窗素材时才半透；有窗就按实体画，玻璃本身是画出来的。
+  ctx.globalAlpha *= alpha * (glass && !winImg ? 0.55 : 1);
 
   // 顶面（墙顶）：有墙顶素材就铺素材，没有就深灰/暖灰的色块。
-  const topImg = !glass && !door && skin?.topMediaId && imageOf ? imageOf(skin.topMediaId) : null;
+  const topImg = skin?.topMediaId && imageOf ? imageOf(skin.topMediaId) : null;
   if (topImg) {
     ctx.drawImage(topImg, L, topY, w, Math.max(1, topH));
   } else {
-    ctx.fillStyle = glass ? '#9fe4f5' : door ? '#a37c4c' : img ? '#565b50' : '#5a5d66';
-    ctx.fillRect(L, topY, w, topH);
+    ctx.fillStyle = glass ? '#9fe4f5' : door ? '#a37c4c' : wallImg ? '#565b50' : '#5a5d66';
+    ctx.fillRect(L, topY, w, Math.max(1, topH));
   }
 
-  // 正面：有墙皮铺墙皮，没有就色块
-  const size = img ? imageSize(img) : { w: 0, h: 0 };
-  if (img && size.w > 0 && size.h > 0) {
+  // 墙面
+  const size = wallImg ? imageSize(wallImg) : { w: 0, h: 0 };
+  if (wallImg && size.w > 0 && size.h > 0) {
     const capSrc = Math.max(0, Math.min(skin?.cap ?? 24, Math.floor(size.w / 3)));
     const capW = Math.min(w / 2, (capSrc * wallH) / size.h);
     const midSrc = Math.max(1, size.w - capSrc * 2);
@@ -384,16 +387,56 @@ export function drawWallFragment(
     ctx.rect(L, wallTop, w, wallH);
     ctx.clip();
     if (useCaps) {
-      ctx.drawImage(img, 0, 0, capSrc, size.h, L, wallTop, capW, wallH);
-      ctx.drawImage(img, size.w - capSrc, 0, capSrc, size.h, R - capW, wallTop, capW, wallH);
-      ctx.drawImage(img, capSrc, 0, midSrc, size.h, L + capW, wallTop, Math.max(0, w - capW * 2), wallH);
+      ctx.drawImage(wallImg, 0, 0, capSrc, size.h, L, wallTop, capW, wallH);
+      ctx.drawImage(wallImg, size.w - capSrc, 0, capSrc, size.h, R - capW, wallTop, capW, wallH);
+      ctx.drawImage(wallImg, capSrc, 0, midSrc, size.h, L + capW, wallTop, Math.max(0, w - capW * 2), wallH);
     } else {
-      ctx.drawImage(img, capSrc, 0, midSrc, size.h, L, wallTop, w, wallH);
+      ctx.drawImage(wallImg, capSrc, 0, midSrc, size.h, L, wallTop, w, wallH);
     }
     ctx.restore();
   } else {
     ctx.fillStyle = glass ? '#70c6dd' : door ? '#966c41' : '#41434a';
     ctx.fillRect(L, wallTop, w, wallH);
+  }
+
+  // 门扇：压在墙面上，底边贴地，上方留过梁。竖向按真实比例，不拉满整段墙。
+  if (doorImg) {
+    const dSize = imageSize(doorImg);
+    if (dSize.w > 0 && dSize.h > 0) {
+      const cr = contentRect(skin?.doorMediaId, doorImg) ?? { x: 0, y: 0, w: dSize.w, h: dSize.h };
+      const aspect = cr.w / cr.h;
+      const dW = Math.min(w * 0.96, wallH * 0.82 * aspect);
+      const dH = dW / aspect;
+      const dX = L + (w - dW) / 2;
+      ctx.drawImage(doorImg, cr.x, cr.y, cr.w, cr.h, dX, base - dH, dW, dH);
+      // 门底一条接触暗部，别让它看起来浮在墙面上
+      ctx.fillStyle = 'rgba(0,0,0,0.20)';
+      ctx.fillRect(dX, base - Math.max(1.5, CS * 0.05), dW, Math.max(1.5, CS * 0.05));
+    }
+  }
+
+  // 窗：每格一扇，居中，窗台抬高，上方留过梁。
+  if (winImg) {
+    const wSize = imageSize(winImg);
+    if (wSize.w > 0 && wSize.h > 0) {
+      const cr = contentRect(skin?.windowMediaId, winImg) ?? { x: 0, y: 0, w: wSize.w, h: wSize.h };
+      const aspect = cr.w / cr.h;
+      const cells = Math.max(1, Math.round(w / CS));
+      const winW = Math.min(CS * 0.92, (w / cells) * 0.92);
+      const winH = Math.min(wallH * 0.44, winW / aspect);
+      // 窗台抬到护墙板上沿之上：窗压在护墙板上会读成"嵌错位置"。
+      const sill = wallH * 0.46;
+      for (let i = 0; i < cells; i++) {
+        const x0 = L + i * CS + (CS - winW) / 2;
+        const y0 = base - sill - winH;
+        ctx.drawImage(winImg, cr.x, cr.y, cr.w, cr.h, x0, y0, winW, winH);
+        // 窗下一道很淡的暗边（窗台影），让它嵌进墙里，不是贴上去的
+        ctx.fillStyle = 'rgba(0,0,0,0.14)';
+        ctx.fillRect(x0, y0 + winH, winW, Math.max(1, CS * 0.035));
+        ctx.fillStyle = 'rgba(255,255,255,0.10)';
+        ctx.fillRect(x0, y0 - Math.max(1, CS * 0.02), winW, Math.max(1, CS * 0.02));
+      }
+    }
   }
 
   // 压暗底部，按住地面

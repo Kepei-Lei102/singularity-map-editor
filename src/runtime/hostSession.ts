@@ -173,7 +173,7 @@ export function playerWorld(w: World, mapId: string | null = w.playerMapId, pcId
     // 影子层也是素材
     ...(pm?.objects ?? []).flatMap((o) => o.shadow?.mediaId ? [o.shadow.mediaId] : []),
     // 墙皮（正面 + 墙顶）也是素材；漏了玩家端就是一堵色块墙
-    ...(pm?.wallSkin ? [pm.wallSkin.mediaId, pm.wallSkin.topMediaId].filter((id): id is string => !!id) : []),
+    ...(pm?.wallSkin ? [pm.wallSkin.mediaId, pm.wallSkin.topMediaId, pm.wallSkin.doorMediaId, pm.wallSkin.windowMediaId].filter((id): id is string => !!id) : []),
   ]);
   const clues: PlayerClue[] = valid ? w.maps.flatMap(m => m.objects.flatMap(o => o.secrets.flatMap(s => {
     const r = s.revealed;

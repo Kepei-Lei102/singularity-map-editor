@@ -33,6 +33,8 @@ export interface TextureSpec {
   mediaId: Id;
   fit?: TextureFit; // 默认 fill；contain 保持比例留白
   opacity?: number; // 0–1，默认 1
+  /** 地面贴图按 N×N 格重复一次（格）；不填就拉伸整组包围盒。 */
+  tile?: number;
   /**
    * 可选：这件东西的立面图。有它假俯视才把贴图物件画成立体（顶面用上面的俯视图，正面用它）；
    * 没有就保持平面画法——俯视图拉伸成正面只会糊成一团，不如等画师给。
@@ -48,6 +50,10 @@ export interface WallSkin {
   cap?: number;
   /** 立面高，格；默认 1.6。 */
   height?: number;
+  /** 门扇素材（正面投影，透明底）。只画在 material==='door' 的墙段上，压在墙皮前面。 */
+  doorMediaId?: Id;
+  /** 窗素材。铺在 material==='glass' 的墙段上，每格一扇。 */
+  windowMediaId?: Id;
 }
 
 
