@@ -700,7 +700,10 @@ export function render(
     if (!tokenShown(t)) continue;
     const pos = tokenPosition(t), cx = pos.x * CS, cy = pos.y * CS;
     const r = CS * 0.38 * tokenDepthScale(pos.y, mapH);
-    tokenBoxes.push({ L: cx - r * 1.05, R: cx + r * 1.05, top: cy - r * 1.6, bottom: cy + 3, base: cy });
+    // 有立绘的棋子按立绘高度算盒子，不然只有圆盘那么高，柜子明明压住了人却判不到遮挡。
+    const artH = t.art ? Math.min(6, t.art.height ?? 2) * CS * tokenDepthScale(pos.y, mapH) : 0;
+    const halfW = artH > 0 ? Math.max(r, artH * 0.18) : r * 1.05;
+    tokenBoxes.push({ L: cx - halfW, R: cx + halfW, top: cy - (artH > 0 ? artH : r * 1.6), bottom: cy + 3, base: cy });
   }
 
   // 物件（矮的先画）、触发区
@@ -716,6 +719,74 @@ export function render(
   // 3/4 视图：物件和墙收进同一个按脚底排序的队列。淡出只改 alpha，不改绘制次序——
   // 否则「要不要淡出」会变成图层，深度顺序被打乱。
   const items: { base: number; fade: boolean; draw: (alpha: number) => void }[] = [];
+  // 棋子绘制抽出来：3/4 下它要和物件、墙一起按脚底排序，不能再无条件画在最后。
+  const drawToken = (t: Token) => {
+    const pos = tokenPosition(t), cx = pos.x * CS, cy = pos.y * CS;
+    if (t.corpse) {
+      // 尸体：一个压扁的灰圈 + 一道横杠，颜色褪成队色，一眼看出不是活人。
+      ctx.save();
+      ctx.globalAlpha = 0.75;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, CS * 0.40, CS * 0.20, 0, 0, Math.PI * 2);
+      ctx.fillStyle = t.color;
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = '#e8e8e8';
+      ctx.setLineDash([4, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(cx - CS * 0.22, cy); ctx.lineTo(cx + CS * 0.22, cy);
+      ctx.strokeStyle = textColor(t.color);
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+    if (threeQ) {
+      // 立起来：脚在地上，圆盘抬高；半径按 Y 缩放（只缩棋子）
+      const sc = tokenDepthScale(pos.y, mapH), r = CS * 0.38 * sc;
+      const standY = cy - r * 0.55;
+      ctx.save();
+      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      ctx.beginPath();
+      ctx.ellipse(cx + 1, cy, r * 1.05, Math.max(2.5, r * 0.42), 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      if (drawTokenArt(ctx, t, cx, cy, sc, imageOf)) return;
+      ctx.beginPath();
+      ctx.arc(cx, standY, r, 0, Math.PI * 2);
+      ctx.fillStyle = t.color;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#fff';
+      ctx.stroke();
+      ctx.fillStyle = textColor(t.color);
+      ctx.font = `700 ${Math.max(9, Math.round(13 * sc))}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(tokenGlyph(t.name), cx, standY + 1);
+      ctx.textAlign = 'start';
+      ctx.textBaseline = 'alphabetic';
+      return;
+    }
+    if (drawTokenArt(ctx, t, cx, cy, 1, imageOf)) return;
+    ctx.beginPath();
+    ctx.arc(cx, cy, CS * 0.38, 0, Math.PI * 2);
+    ctx.fillStyle = t.color;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#fff';
+    ctx.stroke();
+    ctx.fillStyle = textColor(t.color);
+    ctx.font = '700 13px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(tokenGlyph(t.name), cx, cy + 1);
+    ctx.textAlign = 'start';
+    ctx.textBaseline = 'alphabetic';
+  };
+
   const occludesToken = (ob: MapObject) => {
     if (!tokenBoxes.length || !isVolume(ob)) return false;
     const g = volumeGeom(ob), top = g.base - g.wallH - g.topH;
@@ -795,6 +866,8 @@ export function render(
       base: (r.y + r.h) * CS, fade: fade && occludesWall(r),
       draw: (alpha) => drawWallFragment(ctx, r, view.zoom, alpha, map.wallSkin, imageOf),
     });
+    // 棋子也进队列：脚底 y 就是它的 base。柜子在南边就会盖住人，再淡到 35% 露出人。
+    for (const t of map.tokens) if (tokenShown(t)) items.push({ base: tokenPosition(t).y * CS, fade: false, draw: () => drawToken(t) });
     items.sort((a, b) => a.base - b.base);
     for (const it of items) it.draw(it.fade ? 0.35 : 1);
   } else for (const [fragments] of wallSets) drawArchitectureFlat(fragments);
@@ -892,9 +965,8 @@ function drawTokenArt(
 }
 
   // 棋子：假俯视按脚底 y 排，近的压远的
-  const tokensInOrder = threeQ
-    ? [...map.tokens].sort((a, b) => tokenPosition(a).y - tokenPosition(b).y)
-    : map.tokens;
+  // 3/4 下棋子已经在 items 队列里画过了，这里只管平面模式
+  const tokensInOrder = threeQ ? [] : map.tokens;
   for (const t of tokensInOrder) {
     if (player && !(t.pcId && o.viewer && visionMembers(world, o.viewer).includes(t.pcId)) && t.pcId !== world.viewerId && fogAt(map, map, tokenPosition(t).x, tokenPosition(t).y) !== 1) continue;
     const pos = tokenPosition(t), cx = pos.x * CS, cy = pos.y * CS;
