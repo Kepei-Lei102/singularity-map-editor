@@ -187,82 +187,107 @@ export function drawVolumeObject(
   ctx.fill();
   ctx.restore();
 
-  // 顶面：脚印在俯角下压扁后整体抬高 wallH
+  // 高度轴横移：screenX = CS*(X + K*Z)，screenY = CS*(Y - Z)。
+  // 立面向右倾、顶面整体右移 K*frontH，左边因此露出一条斜的侧面。
+  // 这是不破脚印（横向包络只在右侧多出 K*frontH）的前提下唯一能给出"厚度"的方向。
+  const dx = FACE_SHEAR * g.wallH;
   const topY = g.base - g.wallH - g.topH;
+
+  // 左侧面：正立面左边缘和脚印左边缘之间那条斜带。没有素材，用物件的底色压暗。
+  ctx.fillStyle = shadeColor(o.color, 0.72);
+  ctx.beginPath();
+  ctx.moveTo(g.L, g.base);
+  ctx.lineTo(g.L + dx, g.base - g.wallH);
+  ctx.lineTo(g.L + dx, topY);
+  ctx.lineTo(g.L, g.base - g.topH);
+  ctx.closePath();
+  ctx.fill();
+
+  // 顶面：整体右移 dx。后沿仍然贴墙，前沿和正立面上沿接死。
+  const roofL = g.L + dx;
   ctx.fillStyle = o.color;
-  ctx.fillRect(g.L, topY, w, g.topH);
+  ctx.fillRect(roofL, topY, w, g.topH);
   ctx.fillStyle = 'rgba(255,255,255,0.16)';
-  ctx.fillRect(g.L, topY, w, g.topH);
+  ctx.fillRect(roofL, topY, w, g.topH);
   if (img && texture) {
     const cr = contentRect(texture.mediaId, img);
     if (cr) {
       ctx.save();
       ctx.globalAlpha *= Math.max(0, Math.min(1, texture.opacity ?? 1));
-      ctx.drawImage(img, cr.x, cr.y, cr.w, cr.h, g.L + 1, topY + 1, w - 2, g.topH - 2);
+      ctx.drawImage(img, cr.x, cr.y, cr.w, cr.h, roofL + 1, topY + 1, w - 2, g.topH - 2);
       ctx.restore();
-    } else paintTexture(ctx, img, texture, g.L + 1, topY + 1, w - 2, g.topH - 2);
+    } else paintTexture(ctx, img, texture, roofL + 1, topY + 1, w - 2, g.topH - 2);
   }
   // 顶面后沿压一条暗线：没有它，顶面就是一整块平色，读不出"这是个厚度"
   ctx.fillStyle = 'rgba(0,0,0,0.05)';
-  ctx.fillRect(g.L, topY, w, Math.max(1, CS * 0.03));
+  ctx.fillRect(roofL, topY, w, Math.max(1, CS * 0.03));
 
-  // 正面墙：有立面图就铺图，没有才用色块+渐变
+  // 正立面：先剪成平行四边形，再用 transform 的 c 项把纹理按高度逐行横移。
   const wallY = g.base - g.wallH;
   const frontImg = texture?.frontMediaId && imageOf ? imageOf(texture.frontMediaId) : null;
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(g.L, g.base);
+  ctx.lineTo(g.R, g.base);
+  ctx.lineTo(g.R + dx, wallY);
+  ctx.lineTo(g.L + dx, wallY);
+  ctx.closePath();
+  ctx.clip();
+  // x' = x - K*y + K*base：y=base 不动，y=wallY 右移 K*frontH
+  ctx.transform(1, 0, -FACE_SHEAR, 1, FACE_SHEAR * g.base, 0);
+
+  const fx = g.L, fy = wallY, fw = w, fh = g.wallH;
+  ctx.fillStyle = o.color;
+  ctx.fillRect(fx, fy, fw, fh);
   if (frontImg) {
-    ctx.save();
-    // 先垫一层底色：素材万一带透明边，也不会把后面的墙透出来（那看起来像悬空）
-    ctx.fillStyle = o.color;
-    ctx.fillRect(g.L, wallY, w, g.wallH);
-    ctx.beginPath();
-    ctx.rect(g.L, wallY, w, g.wallH);
-    ctx.clip();
     const cr = contentRect(texture?.frontMediaId, frontImg);
-    if (cr) ctx.drawImage(frontImg, cr.x, cr.y, cr.w, cr.h, g.L, wallY, w, g.wallH);
-    else ctx.drawImage(frontImg, g.L, wallY, w, g.wallH);
-    ctx.restore();
+    if (cr) ctx.drawImage(frontImg, cr.x, cr.y, cr.w, cr.h, fx, fy, fw, fh);
+    else ctx.drawImage(frontImg, fx, fy, fw, fh);
   } else {
-    ctx.fillStyle = o.color;
-    ctx.fillRect(g.L, wallY, w, g.wallH);
     // 测试用的假 ctx 没有渐变，退回纯色。
     const shade = typeof ctx.createLinearGradient === 'function'
-      ? ctx.createLinearGradient(0, wallY, 0, g.base) as CanvasGradient | undefined
+      ? ctx.createLinearGradient(0, fy, 0, g.base) as CanvasGradient | undefined
       : undefined;
     if (shade && typeof shade.addColorStop === 'function') {
       shade.addColorStop(0, 'rgba(255,255,255,0.12)');
       shade.addColorStop(0.55, 'rgba(0,0,0,0)');
       shade.addColorStop(1, 'rgba(0,0,0,0.30)');
       ctx.fillStyle = shade;
-      ctx.fillRect(g.L, wallY, w, g.wallH);
+      ctx.fillRect(fx, fy, fw, fh);
     }
   }
 
-  // 正立面底部压暗：贴着地面的最后 5–6px 要沉下去，不然像贴纸
   // 正立面整体压暗：顶面亮、立面暗，读起来才是一个有朝向的箱体
   ctx.fillStyle = 'rgba(0,0,0,0.08)';
-  ctx.fillRect(g.L, g.base - g.wallH, w, g.wallH);
+  ctx.fillRect(fx, fy, fw, fh);
 
   // 底边暗部按这个物件自己的立面高算（床立面只有 19px，不能跟柜子用同一个 6px）
-  const foot = Math.max(1.5, Math.min(g.wallH * 0.10, CS * 0.125));
-  // 测试用的假 ctx 没有渐变，退回纯色（和上面立面色块的处理一致）
+  const foot = Math.max(1.5, Math.min(fh * 0.10, CS * 0.125));
   const footShade = typeof ctx.createLinearGradient === 'function'
     ? ctx.createLinearGradient(0, g.base - foot, 0, g.base) as CanvasGradient | undefined
     : undefined;
   if (footShade && typeof footShade.addColorStop === 'function') {
     footShade.addColorStop(0, 'rgba(0,0,0,0)');
-    footShade.addColorStop(1, 'rgba(0,0,0,0.26)');
+    footShade.addColorStop(1, 'rgba(0,0,0,0.16)');
     ctx.fillStyle = footShade;
-    ctx.fillRect(g.L, g.base - foot, w, foot);
+    ctx.fillRect(fx, g.base - foot, fw, foot);
   } else {
     ctx.fillStyle = 'rgba(0,0,0,0.12)';
-    ctx.fillRect(g.L, g.base - foot, w, foot);
+    ctx.fillRect(fx, g.base - foot, fw, foot);
   }
+  ctx.restore();
 
-  // 轮廓：让相邻体积分得开
+  // 轮廓：让相邻体积分得开。正立面是斜的，用路径描，不用 strokeRect。
   ctx.lineWidth = 1 / Math.max(zoom, 0.2);
   ctx.strokeStyle = 'rgba(0,0,0,0.45)';
-  ctx.strokeRect(g.L, topY, w, g.topH);
-  ctx.strokeRect(g.L, wallY, w, g.wallH);
+  ctx.beginPath();
+  ctx.moveTo(g.L, g.base);
+  ctx.lineTo(g.R, g.base);
+  ctx.lineTo(g.R + dx, wallY);
+  ctx.lineTo(g.L + dx, wallY);
+  ctx.closePath();
+  ctx.stroke();
+  ctx.strokeRect(roofL, topY, w, g.topH);
 
   // 主持人视角：隐藏物件仍是虚线框（画在轮廓上，不改体积）
   if (!player && o.hidden) {
@@ -273,6 +298,24 @@ export function drawVolumeObject(
   }
 
   ctx.restore();
+}
+
+/** 高度轴横移系数：每 1 格高度向右偏多少格。
+ *  0   = 正的（默认）。立面和顶面都垂直，靠明暗和接触暗部表达厚度。
+ *  0.10 = 露出左侧面，但整个物件会向右倾——实测观感是"要倒了"，所以默认关掉。
+ *  只用在物件上，墙不动（墙端头是九宫格，横移会露缝）。 */
+export const FACE_SHEAR = 0;
+
+/** 把 #rgb / #rrggbb 压暗一档；解析不了就原样返回。 */
+function shadeColor(color: string, factor: number): string {
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color ?? '');
+  if (!m) return color || '#000';
+  const hex = m[1].length === 3 ? m[1].split('').map((c) => c + c).join('') : m[1];
+  const n = parseInt(hex, 16);
+  const r = Math.round(((n >> 16) & 255) * factor);
+  const g2 = Math.round(((n >> 8) & 255) * factor);
+  const b = Math.round((n & 255) * factor);
+  return `rgb(${r},${g2},${b})`;
 }
 
 /** 墙立面带的高度（格）。整段墙一次给，不按物理高度换算。 */
