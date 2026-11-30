@@ -41,6 +41,53 @@ export interface RenderOpts {
 }
 
 
+/** 地形墙的几种：实墙、窗、暗门、高侧窗。它们都是"墙"的顶视变体，统一按墙顶画。 */
+const WALL_LOOK = new Set(['wall', 'window', 'secret-door', 'classroom-clerestory', 'staff-clerestory', 'salon-clerestory', 'upper-diffuse-window']);
+
+/** 墙顶色：把地形自己的颜色往暖灰里提亮一截。墙的顶面朝着光，比墙身亮得多。 */
+export function wallTopColor(hex: string): string {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex ?? '');
+  if (!m) return '#8a8073';
+  const n = parseInt(m[1], 16);
+  const mix = (v: number, to: number) => Math.round(v + (to - v) * 0.55);
+  const r = mix((n >> 16) & 255, 168), g = mix((n >> 8) & 255, 158), b = mix(n & 255, 140);
+  return `rgb(${r},${g},${b})`;
+}
+
+/**
+ * 一格地形墙的墙顶。斜边只画在墙区的边界上：一整排墙中间不画边，
+ * 否则每一格都来一道黑杠，一串墙就变成一条条横纹（就是"看不懂的黑棕色"的来源）。
+ */
+export function drawTerrainWallTop(
+  ctx: CanvasRenderingContext2D, map: GameMap, x: number, y: number, color: string,
+): void {
+  const L = x * CS, T = y * CS;
+  const wallAt = (cx: number, cy: number) =>
+    cx >= 0 && cy >= 0 && cx < map.width && cy < map.height && WALL_LOOK.has(aggregateTerrain(map, cx, cy) ?? '');
+  ctx.fillStyle = color;
+  ctx.fillRect(L, T, CS + .1, CS + .1);
+  const edge = Math.max(1, CS * 0.30);
+  const lip = Math.max(1, CS * 0.06);
+  // 南边：墙的立面对着镜头，压一道；北边：一条高光。都只在边界上。
+  if (!wallAt(x, y + 1)) {
+    ctx.fillStyle = 'rgba(0,0,0,0.40)';
+    ctx.fillRect(L, T + CS - edge, CS + .1, edge);
+  }
+  if (!wallAt(x, y - 1)) {
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    ctx.fillRect(L, T, CS + .1, lip);
+  }
+  // 东西两侧：薄薄一条暗边，给出厚度感（同样只在边界）
+  if (!wallAt(x - 1, y)) {
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillRect(L, T, lip, CS + .1);
+  }
+  if (!wallAt(x + 1, y)) {
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillRect(L + CS - lip, T, lip, CS + .1);
+  }
+}
+
 /** 地面/贴花贴图组。物件组（objectId）留给物件外观那一步，这里不画。 */
 export function drawCellGroups(ctx: CanvasRenderingContext2D, map: GameMap, imageOf: (mediaId: string) => CanvasImageSource | null): void {
   drawGroups(ctx, map, (map.groups ?? []).filter((g) => !g.objectId && g.texture), imageOf, false);
@@ -623,6 +670,16 @@ export function render(
       }
     }
 
+  // 假俯视里把地形墙（墙/窗/暗门那些 blocksMove 的）画成"从上面看下去的墙"：
+  // 顶面 + 南侧压边 + 北侧一条高光。以前它就是一块纯色 #4a4036，
+  // 3/4 视角里读不出厚度，第一眼就是一条看不懂的黑棕色。平面模式不动，那是二维的墙色块。
+  if (threeQ) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    if (player && fogAt(map, map, x + .5, y + .5) !== 1) continue; // 没看见的不画，记忆格保持原来的平色
+    const t = terrains.get(aggregateTerrain(map, x, y) ?? '');
+    if (!t || !WALL_LOOK.has(t.id)) continue;
+    drawTerrainWallTop(ctx, map, x, y, wallTopColor(t.color));
+  }
+
   const imageOf = o.imageOf ?? ((id: string) => textureImage(id));
   const objectTextures = new Map<string, TextureSpec>();
   // 和 memory.ts 一样：重复物件组按第一组，保持旧的 find 语义。
@@ -1163,8 +1220,15 @@ function drawTokenArt(
   ctx.strokeStyle = '#ffd166';
   const sel = o.selection;
   if (sel?.type === 'object' && sel.mapId === map.id) {
-    const ob = map.objects.find((x) => x.id === sel.id);
-    if (ob && objectEnabled(map, ob)) ctx.strokeRect(ob.x * CS, ob.y * CS, ob.w * CS, ob.h * CS);
+    // 多选：一组里每一件都描边，淡一点的那圈是主选。
+    for (const id of sel.ids ?? [sel.id]) {
+      const ob = map.objects.find((x) => x.id === id);
+      if (!ob || !objectEnabled(map, ob)) continue;
+      ctx.save();
+      ctx.globalAlpha = id === sel.id ? 1 : 0.55;
+      ctx.strokeRect(ob.x * CS, ob.y * CS, ob.w * CS, ob.h * CS);
+      ctx.restore();
+    }
   } else if (sel?.type === 'token' && sel.mapId === map.id) {
     const t = map.tokens.find((x) => x.id === sel.id);
     if (t) { ctx.beginPath(); ctx.arc(tokenPosition(t).x * CS, tokenPosition(t).y * CS, CS * 0.48, 0, Math.PI * 2); ctx.stroke(); }
