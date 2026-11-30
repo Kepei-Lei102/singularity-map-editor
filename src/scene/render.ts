@@ -406,11 +406,12 @@ function fromMemory(r: SeenObject): MapObject {
  * 以前逐格 fillRect，边界是一刀切的台阶；视野锥是斜的，台阶在画面上特别扎眼。
  * 按 map.fog 的引用缓存：世界是不可变的，雾一改引用就换。
  */
-const fogMaskCache = new Map<string, { fog: number[]; canvas: HTMLCanvasElement }>();
-function fogMaskFor(map: GameMap, width: number, height: number): HTMLCanvasElement | null {
+const fogMaskCache = new Map<string, { fog: number[]; grey: string; black: string; canvas: HTMLCanvasElement }>();
+function fogMaskFor(map: GameMap, width: number, height: number, grey: string, black: string): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
   const hit = fogMaskCache.get(map.id);
-  if (hit && hit.fog === map.fog && hit.canvas.width === width && hit.canvas.height === height) return hit.canvas;
+  if (hit && hit.fog === map.fog && hit.grey === grey && hit.black === black
+    && hit.canvas.width === width && hit.canvas.height === height) return hit.canvas;
   const canvas = document.createElement('canvas');
   canvas.width = width; canvas.height = height;
   const g = canvas.getContext('2d');
@@ -418,10 +419,10 @@ function fogMaskFor(map: GameMap, width: number, height: number): HTMLCanvasElem
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
     const f = fogAt(map, map, x + .5, y + .5);
     if (f === 1) continue;
-    g.fillStyle = f === 2 ? 'rgba(14,14,22,0.58)' : '#000';
+    g.fillStyle = f === 2 ? grey : black;
     g.fillRect(x, y, 1, 1);
   }
-  fogMaskCache.set(map.id, { fog: map.fog, canvas });
+  fogMaskCache.set(map.id, { fog: map.fog, grey, black, canvas });
   return canvas;
 }
 
@@ -1112,9 +1113,9 @@ function drawTokenArt(
   if (player || o.mode !== 'edit' || o.showFog) {
     const black = player ? '#000' : 'rgba(8,8,16,0.62)';
     const grey = player ? 'rgba(14,14,22,0.58)' : 'rgba(40,40,60,0.32)';
-    // 玩家端整块盖一张雾色小图，放大后边缘是渐变的；主持人端保持逐格硬边——
-    // 他在逐格涂雾，需要一眼看清哪格是哪种雾。
-    const soft = player ? fogMaskFor(map, map.width, map.height) : null;
+    // 玩家端和带团视图（主持人看的就是玩家视角）整块盖一张雾色小图，放大后边缘是渐变的；
+    // 编辑/备团保持逐格硬边——他在逐格涂雾，需要一眼看清哪格是哪种雾。
+    const soft = (player || o.mode === 'run') ? fogMaskFor(map, map.width, map.height, grey, black) : null;
     if (soft) {
       ctx.save();
       ctx.imageSmoothingEnabled = true;
