@@ -4,13 +4,14 @@ import { objectEnabled } from '../core/objectData.js';
 import { toggleArchitectureDoor } from '../runtime/actions';
 import type { Draft } from 'immer';
 import { useEffect, useRef, useState } from 'react';
-import { canEditMap, getUI, getWorld, setUI, toast, update, useUI, useWorld, worldContext, type UIState } from '../core/store';
+import { canEditMap, getUI, getWorld, setUI, toast, update, useUI, useWorld, worldContext, selectedObjectIds, type UIState } from '../core/store';
 import type { Connection, GameMap, MapObject, Secret, TextureFit, Token, World } from '../core/types';
 import { CONN_LABEL, TIERS, TIER_LABEL } from '../core/types';
 import {
   deleteMap, duplicateMap, fillEmptyCells, findMap, giveMapKnowledge, reshapeMaps, setVisionMode, findObj, fireAttach, hideSecret, itemsAt, jumpTo, resizeMap, revealSecret,
   revealObjectIdentity, hideObjectIdentity, sameSel, setObjectEnabled, setObjectState, setObjectStates, resetRoom, applyRoomLayout, moveSlidingObject, deleteMapObject,
   addCellGroup, deleteCellGroup, renameCellGroup, setCellGroupTexture, setCellGroupFit, setCellGroupTile, setCellGroupOpacity, setCellGroupZ, setObjectTexture, clearObjectTexture, offerDeleteOrphanBlob,
+  applyObjectLook, copyObjectLook, setObjectFrontTexture,
 } from '../runtime/actions';
 import { checkSlidingMove, seesSlidingObject, slidingPuzzleForObject } from '../scene/sliding';
 import { CELL_METERS, nearestPc, type Nearest } from '../scene/perception';
@@ -53,8 +54,13 @@ export function Inspector() {
     const c = w.connections.find((x) => x.id === sel.id);
     if (c) body = <ConnInspector world={w} c={c} editable={canEditMap(ui)} />;
   }
+  const batchIds = sel?.type === 'object' ? selectedObjectIds(sel) : [];
+  const batch = sel?.type === 'object' && batchIds.length > 1
+    ? <BatchObjectsPanel key={`batch-${sel.mapId}`} world={w} mapId={sel.mapId} ids={batchIds} primaryId={sel.id} ui={ui} />
+    : null;
   return (
     <>
+      {batch}
       {body}
       <StackList world={w} map={map} ui={ui} />
       {!body && (
@@ -414,6 +420,58 @@ function distanceNote(s: Secret, near: Nearest | null) {
 /** 取整并夹在范围里（输入框里打了小数、负数、特别大的数都兜住）。 */
 const clampInt = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, Math.round(Number.isFinite(v) ? v : lo)));
 
+/** 多选物件的批量套图：一堆家具共用同一张顶图/立面时，别一件一件点。
+ *  顶上「照这件复制」是把主选的整套外观（顶图 + 立面 + 铺法 + 不透明度 + 立面高）推给其余件。 */
+export function BatchObjectsPanel({ world, mapId, ids, primaryId, ui }: {
+  world: World; mapId: string; ids: string[]; primaryId: string; ui: UIState;
+}) {
+  const map = findMap(world, mapId);
+  // 墙、门洞这些建筑件不参与套图（applyObjectLook 也会跳过它们），先剔掉免得数字虚高
+  const picked = ids.map((id) => findObj(world, mapId, id))
+    .filter((o): o is MapObject => !!o && !isArchitectureObject(o));
+  const primary = picked.find((o) => o.id === primaryId);
+  const edit = canEditMap(ui) && !ui.trial;
+  const images = world.media.filter((m) => m.mime.startsWith('image/'));
+  const withTexture = picked.filter((o) => map?.groups?.some((g) => g.objectId === o.id && g.texture)).length;
+  const primaryTex = map?.groups?.find((g) => g.objectId === primaryId)?.texture;
+  const apply = (patch: Parameters<typeof applyObjectLook>[2]) => {
+    const n = applyObjectLook(mapId, ids, patch).length;
+    toast(n ? `套到 ${n} 件` : '这批里没有能贴外观的物件（建筑墙不算）');
+  };
+  return (
+    <Section title={`批量套图 · ${picked.length} 件`}>
+      <div className="hint">Shift / ⌘ 点物件可以加进这一组，再点一次取消。当前主选：{primary?.name ?? primaryId}。
+        已贴图 {withTexture} 件，其余 {picked.length - withTexture} 件还是色块。
+        {ids.length > picked.length && `（另有 ${ids.length - picked.length} 件是墙/门洞，不参与套图）`}</div>
+      {!edit && <div className="hint">只有编辑模式能批量套图。</div>}
+      {edit && <>
+        <Row label="套顶图"><select value="" onChange={(e) => { const id = e.target.value; if (id) apply({ topMediaId: id }); }}>
+          <option value="">选一张图套到全部…</option>
+          {images.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+        </select></Row>
+        <Row label="套立面"><select value="" onChange={(e) => { const id = e.target.value; if (id) apply({ frontMediaId: id }); }}>
+          <option value="">选一张立面图套到全部…</option>
+          {images.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+        </select></Row>
+        <Row label="铺法"><select value={primaryTex?.fit ?? 'fill'} onChange={(e) => apply({ fit: e.target.value as TextureFit })}>
+          <option value="fill">铺满物件</option>
+          <option value="contain">完整放进物件</option>
+        </select></Row>
+        <Row label="立面高 (格)"><Num value={primary?.artHeight ?? 0} step={0.1} min={0} onChange={(v) => apply({ artHeight: Number.isFinite(v) && v > 0 ? Math.min(6, v) : null })} /></Row>
+        <div className="inline">
+          <button className="small" onClick={() => {
+            const n = copyObjectLook(mapId, primaryId, ids).length;
+            toast(n ? `把「${primary?.name ?? primaryId}」的外观复制到 ${n} 件` : '主选这件没有外观可复制');
+          }}>照「{primary?.name ?? '主选'}」复制外观</button>
+          <button className="danger small" onClick={() => apply({ topMediaId: null })}>全部摘掉贴图</button>
+        </div>
+        <button className="small" onClick={() => setUI({ selection: { type: 'object', mapId, id: primaryId } })}>只留这一件</button>
+        {!images.length && <div className="hint">媒体库里还没有图片，先去「媒体库」上传。</div>}
+      </>}
+    </Section>
+  );
+}
+
 export function ObjectInspector({ world, mapId, o, ui }: { world: World; mapId: string; o: MapObject; ui: UIState }) {
   const edit = canEditMap(ui);
   const up = (fn: (x: Draft<MapObject>) => void, key?: string) =>
@@ -542,6 +600,14 @@ export function ObjectInspector({ world, mapId, o, ui }: { world: World; mapId: 
               <option value="contain">完整放进物件</option>
             </select></Row>
             <Row label="不透明度"><Num value={objectTexture.opacity ?? 1} step={0.1} min={0} max={1} onChange={(v) => setCellGroupOpacity(mapId, textureGroup.id, v)} /></Row>
+            <Row label="立面图"><select value={objectTexture.frontMediaId ?? ''} onChange={(e) => {
+              const error = setObjectFrontTexture(mapId, o.id, e.target.value || null);
+              if (error) toast(error);
+            }}>
+              <option value="">没有（保持平面）</option>
+              {images.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+            </select></Row>
+            <div className="hint">有立面图，假俯视才把这一件画成立体：顶面用上面的俯视图，正面用它。没有就还是平铺——俯视图硬拉成正面只会糊。</div>
           </>}
           <button className="danger small" onClick={() => clearObjectTexture(mapId, o.id)}>清除贴图</button>
         </>}

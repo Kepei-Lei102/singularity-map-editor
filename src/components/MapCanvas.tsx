@@ -329,6 +329,23 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
       const cur = samePick ? items.findIndex((it) => sameSel(it.sel, s.selection)) : -1;
       const target = items[Math.max(cur, 0)];
       const next = cur >= 0 && items.length > 1 ? items[(cur + 1) % items.length].sel : null;
+      // Shift/⌘ 点物件：并进多选（再点一次取消），批量套图靠这个凑一组。
+      const curSel = s.selection;
+      const curObj = curSel && curSel.type === 'object' ? curSel : null;
+      const clickedId = target.sel.type === 'object' ? target.sel.id : null;
+      const clicked = clickedId ? m.objects.find((o) => o.id === clickedId) : undefined;
+      const curPrimary = curObj ? m.objects.find((o) => o.id === curObj.id) : undefined;
+      if ((e.shiftKey || e.metaKey || e.ctrlKey) && clicked && curPrimary && curObj && curObj.mapId === m.id
+        && !isArchitectureObject(clicked) && !isArchitectureObject(curPrimary)) {
+        const set = new Set([curObj.id, ...(curObj.ids ?? [])]);
+        const hit = clickedId as string; // 走到这里 clicked 一定存在
+        if (set.has(hit)) set.delete(hit); else set.add(hit);
+        const arr = [...set];
+        if (!arr.length) { setUI({ selection: null, tab: 'inspect' }); return; }
+        const primary = arr.includes(curObj.id) ? curObj.id : arr[0];
+        setUI({ selection: { type: 'object', mapId: m.id, id: primary, ids: arr }, tab: 'inspect' });
+        return;
+      }
       setUI({ selection: target.sel, tab: 'inspect' });
       const ts = target.sel;
       if (ts.type === 'token') {

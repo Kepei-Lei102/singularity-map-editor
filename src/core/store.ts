@@ -419,11 +419,19 @@ export type Tool =
   | 'groupPaint';
 
 export type Selection =
-  | { type: 'object'; mapId: string; id: string }
+  // ids 是「多选」用的完整集合（含 id 本身）；不填就是单件。
+  | { type: 'object'; mapId: string; id: string; ids?: string[] }
   | { type: 'token'; mapId: string; id: string }
   | { type: 'conn'; id: string }
   | { type: 'cell'; mapId: string; x: number; y: number }
   | null;
+
+/** 选择里所有被选中的物件 id（多选时含主选；单件时只有一个）。 */
+export function selectedObjectIds(sel: Selection): string[] {
+  if (!sel || sel.type !== 'object') return [];
+  const all = [sel.id, ...(sel.ids ?? [])];
+  return [...new Set(all)];
+}
 
 export type Mode = 'edit' | 'art' | 'prep' | 'run' | 'recap';
 export type Tab = 'inspect' | 'log' | 'party' | 'npc' | 'media';

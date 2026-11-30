@@ -1548,6 +1548,108 @@ export function setObjectTexture(mapId: string, objectId: string, mediaId: strin
   return id;
 }
 
+/** 批量套外观时按字段给：没给的字段不动，null 表示摘掉。 */
+export interface ObjectLookPatch {
+  topMediaId?: string | null;
+  frontMediaId?: string | null;
+  fit?: TextureFit;
+  opacity?: number;
+  artHeight?: number | null;
+}
+
+const isTextureable = (o: MapObject) => o.kind === 'object' && !isArchitectureObject(o);
+
+/**
+ * 批量套外观：一次 update、一个撤销步，把同一份 look 落到多个物件上。
+ * 顶图会顺手把贴图组的格子/包围盒按物件脚印重算（和单件 setObjectTexture 一致）。
+ * 返回真正改到的物件 id：不是物件、是建筑、图不是图片的都会被跳过。
+ */
+export function applyObjectLook(mapId: string, ids: string[], patch: ObjectLookPatch, media?: MediaMeta): string[] {
+  const world = getWorld();
+  const map = findMap(world, mapId);
+  if (!map) return [];
+  const targets = [...new Set(ids)].filter((id) => {
+    const o = map.objects.find((x) => x.id === id);
+    return !!o && isTextureable(o);
+  });
+  if (!targets.length) return [];
+  const imageOk = (id: string) => world.media.some((m) => m.id === id && m.mime.startsWith('image/'))
+    || (media?.id === id && media.mime.startsWith('image/'));
+  if (patch.topMediaId && !imageOk(patch.topMediaId)) return [];
+  if (patch.frontMediaId && !imageOk(patch.frontMediaId)) return [];
+  if (patch.fit !== undefined && patch.fit !== 'fill' && patch.fit !== 'contain') return [];
+  if (patch.opacity !== undefined && !(patch.opacity >= 0 && patch.opacity <= 1)) return [];
+  if (patch.artHeight !== undefined && patch.artHeight !== null && !(patch.artHeight > 0 && patch.artHeight <= 6)) return [];
+
+  const changed: string[] = [];
+  update((d) => {
+    const m = findMap(d, mapId);
+    if (!m) return;
+    if (media && !d.media.some((x) => x.id === media.id)) d.media.push(media);
+    for (const id of targets) {
+      const o = m.objects.find((x) => x.id === id);
+      if (!o || !isTextureable(o)) continue;
+      let touched = false;
+      if (patch.artHeight !== undefined) {
+        if (patch.artHeight === null) {
+          if (o.artHeight !== undefined) { delete o.artHeight; touched = true; }
+        } else { o.artHeight = patch.artHeight; touched = true; }
+      }
+      if (patch.topMediaId !== undefined) {
+        m.groups ??= [];
+        if (patch.topMediaId === null) {
+          const before = m.groups.length;
+          m.groups = m.groups.filter((x) => x.objectId !== id);
+          if (m.groups.length !== before) touched = true;
+        } else {
+          let g = m.groups.find((x) => x.objectId === id);
+          if (!g) { g = { id: uid(), name: `${o.name}·贴图`, cells: [], objectId: id }; m.groups.push(g); }
+          g.cells = objectFootprintCells(m.width, m.height, o);
+          const bounds = groupBounds(m.width, g.cells, m.height);
+          if (bounds) g.bounds = bounds; else delete g.bounds;
+          g.texture = {
+            ...(g.texture ?? {}),
+            mediaId: patch.topMediaId,
+            fit: patch.fit ?? g.texture?.fit ?? 'fill',
+            opacity: patch.opacity ?? g.texture?.opacity ?? 1,
+          };
+          if (patch.frontMediaId !== undefined) {
+            if (patch.frontMediaId) g.texture.frontMediaId = patch.frontMediaId; else delete g.texture.frontMediaId;
+          }
+          touched = true;
+        }
+      } else {
+        const g = m.groups?.find((x) => x.objectId === id);
+        if (g?.texture) {
+          if (patch.frontMediaId !== undefined) {
+            if (patch.frontMediaId) {
+              if (g.texture.frontMediaId !== patch.frontMediaId) { g.texture.frontMediaId = patch.frontMediaId; touched = true; }
+            } else if (g.texture.frontMediaId) { delete g.texture.frontMediaId; touched = true; }
+          }
+          if (patch.fit !== undefined) { g.texture.fit = patch.fit; touched = true; }
+          if (patch.opacity !== undefined) { g.texture.opacity = patch.opacity; touched = true; }
+        }
+      }
+      if (touched) changed.push(id);
+    }
+  });
+  return changed;
+}
+
+/** 把主选那件的整套外观（顶图 / 立面 / 铺法 / 不透明度 / 立面高）复制给其余选中件。 */
+export function copyObjectLook(mapId: string, fromId: string, ids: string[]): string[] {
+  const map = findMap(getWorld(), mapId);
+  const src = map?.objects.find((o) => o.id === fromId);
+  if (!map || !src || !isTextureable(src)) return [];
+  const tex = map.groups?.find((g) => g.objectId === fromId)?.texture;
+  // 主选这件本来就没有外观：什么都不写，别把别人身上的图顺手扒了（要扒有专门的「全部摘掉贴图」）。
+  if (!tex?.mediaId) return [];
+  const patch: ObjectLookPatch = { topMediaId: tex.mediaId, fit: tex.fit, opacity: tex.opacity };
+  if (tex.frontMediaId) patch.frontMediaId = tex.frontMediaId;
+  if (src.artHeight !== undefined) patch.artHeight = src.artHeight;
+  return applyObjectLook(mapId, ids.filter((id) => id !== fromId), patch);
+}
+
 /** 给某个方向配走图帧条（横向并排）；传 null 摘掉这个方向。 */
 export function setTokenWalkSheet(mapId: string, tokenId: string, dir: 'down' | 'up' | 'side', mediaId: string | null) {
   update((d) => {
