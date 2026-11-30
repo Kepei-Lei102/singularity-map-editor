@@ -401,6 +401,30 @@ function fromMemory(r: SeenObject): MapObject {
   };
 }
 
+/**
+ * 玩家端的雾色表：一像素一格，放大铺设时线性插值自带一格宽的羽化。
+ * 以前逐格 fillRect，边界是一刀切的台阶；视野锥是斜的，台阶在画面上特别扎眼。
+ * 按 map.fog 的引用缓存：世界是不可变的，雾一改引用就换。
+ */
+const fogMaskCache = new Map<string, { fog: number[]; canvas: HTMLCanvasElement }>();
+function fogMaskFor(map: GameMap, width: number, height: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const hit = fogMaskCache.get(map.id);
+  if (hit && hit.fog === map.fog && hit.canvas.width === width && hit.canvas.height === height) return hit.canvas;
+  const canvas = document.createElement('canvas');
+  canvas.width = width; canvas.height = height;
+  const g = canvas.getContext('2d');
+  if (!g) return null;
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const f = fogAt(map, map, x + .5, y + .5);
+    if (f === 1) continue;
+    g.fillStyle = f === 2 ? 'rgba(14,14,22,0.58)' : '#000';
+    g.fillRect(x, y, 1, 1);
+  }
+  fogMaskCache.set(map.id, { fog: map.fog, canvas });
+  return canvas;
+}
+
 function cellsPath(map: GameMap, x0: number, y0: number, x1: number, y1: number, fogValue: number) {
   const p = new Path2D();
   for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
@@ -1088,13 +1112,24 @@ function drawTokenArt(
   if (player || o.mode !== 'edit' || o.showFog) {
     const black = player ? '#000' : 'rgba(8,8,16,0.62)';
     const grey = player ? 'rgba(14,14,22,0.58)' : 'rgba(40,40,60,0.32)';
-    for (let y = y0; y <= y1; y++)
-      for (let x = x0; x <= x1; x++) {
-        const f = fogAt(map, map, x + .5, y + .5);
-        if (f === 1) continue;
-        ctx.fillStyle = f === 2 ? grey : black;
-        ctx.fillRect(x * CS, y * CS, CS, CS);
-      }
+    // 玩家端整块盖一张雾色小图，放大后边缘是渐变的；主持人端保持逐格硬边——
+    // 他在逐格涂雾，需要一眼看清哪格是哪种雾。
+    const soft = player ? fogMaskFor(map, map.width, map.height) : null;
+    if (soft) {
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(soft, 0, 0, map.width, map.height, 0, 0, map.width * CS, map.height * CS);
+      ctx.restore();
+    } else {
+      for (let y = y0; y <= y1; y++)
+        for (let x = x0; x <= x1; x++) {
+          const f = fogAt(map, map, x + .5, y + .5);
+          if (f === 1) continue;
+          ctx.fillStyle = f === 2 ? grey : black;
+          ctx.fillRect(x * CS, y * CS, CS, CS);
+        }
+    }
     // 主持人：玩家记得的样子已经过时的物件
     if (!player) {
       ctx.strokeStyle = '#ff9f43';
