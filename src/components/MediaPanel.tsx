@@ -4,6 +4,8 @@ import { assetTransferStats, isOnlineTransport, subscribeAssetTransferStats, sub
 import { storeBlobStatus, useBlobUrl } from '../runtime/media';
 import { toast, update, useUI, useWorld, worldContext } from '../core/store';
 import { uid } from '../core/util';
+import type { MediaRole } from '../core/types';
+import { dimsLabel, guessRole, imageDims, ROLE_LABEL, ROLE_OPTIONS } from '../runtime/mediaSlot';
 import { Section } from './fields';
 
 const isPdf = (mime: string) => mime === 'application/pdf';
@@ -38,7 +40,10 @@ export function MediaPanel() {
           await offerDeleteOrphanBlob(f.name, stored);
           return;
         }
-        update((d) => { d.media.push({ id, name: f.name, mime, size: f.size, key: stored!.key }); });
+        const role = guessRole(f.name);
+        const dims = await imageDims(f);
+        // 用途按文件名猜一次（「…-顶视」「…-立面」这些），猜不出就不标；媒体库里能改。
+        update((d) => { d.media.push({ id, name: f.name, mime, size: f.size, key: stored!.key, ...(role ? { role } : {}), ...dims }); });
       } catch (e) {
         if (stored) await offerDeleteOrphanBlob(f.name, stored);
         toast(`上传失败：${f.name}`);
@@ -49,6 +54,18 @@ export function MediaPanel() {
     <Section title="媒体库">
       <div className="hint">文件存在这台电脑的浏览器里。换电脑请用「文件 → 导出成 zip」打包带走。</div>
       <button className="small" title="删掉浏览器里没有任何工程、存档、备份用到的旧文件" onClick={() => cleanupMedia()}>清理用不到的文件</button>
+      <button className="small" title="按文件名给还没标用途的图片标一次：顶视 / 立面 / 影子 / 墙皮 / 地面 / 立绘。标错了可以在下面单张改。"
+        onClick={() => {
+          let n = 0;
+          update((d) => {
+            for (const m of d.media) {
+              if (m.role || !m.mime.startsWith('image/')) continue;
+              const role = guessRole(m.name);
+              if (role) { m.role = role; n++; }
+            }
+          });
+          toast(n ? `标了 ${n} 张图的用途` : '没有需要标的图片');
+        }}>按文件名标一遍用途</button>
       <label className="upload">
         上传音频 / 视频 / 图片 / PDF
         <input type="file" multiple accept="audio/*,video/*,image/*,application/pdf,.pdf" onChange={(e) => { upload(e.target.files); e.target.value = ''; }} />
@@ -57,9 +74,24 @@ export function MediaPanel() {
         <div key={m.id} className="list-row">
           <span className="media-meta">
             {m.mime.startsWith('image/') && <MediaThumb id={m.id} />}
-            <span className="media-meta-text" title={m.name}>{kindOf(m.mime)} · {m.name} <span className="muted">{(m.size / 1048576).toFixed(1)}MB</span></span>
+            <span className="media-meta-text" title={m.name}>{kindOf(m.mime)} · {m.name}{' '}
+              <span className="muted">{dimsLabel(m) ? `${dimsLabel(m)} · ` : ''}{(m.size / 1048576).toFixed(1)}MB</span></span>
           </span>
           <span className="inline">
+            {m.mime.startsWith('image/') && (
+              <select className="small" value={m.role ?? ''} title="这张图打算往哪儿用；选图时不合用的会被挡掉"
+                onChange={(e) => {
+                  const v = e.target.value;
+                  update((d) => {
+                    const x = d.media.find((y) => y.id === m.id);
+                    if (!x) return;
+                    if (!v) delete x.role; else x.role = v as MediaRole;
+                  });
+                }}>
+                <option value="">用途：未标</option>
+                {ROLE_OPTIONS.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
+              </select>
+            )}
             <button className="small" title="只在主持人这边播放" onClick={() => playMedia(m.id, m.name, false)}>▶</button>
             <button className="small" title={online ? '同步给玩家（线上会分块传文件）' : '同步给玩家窗口'} onClick={() => playMedia(m.id, m.name, true)}>📡</button>
             <button className="danger small" onClick={() => {

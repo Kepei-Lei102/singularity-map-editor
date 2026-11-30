@@ -542,12 +542,21 @@ export interface LogEntry {
   eventId?: Id;
 }
 
+/**
+ * 这张图打算往哪儿用。导入时按文件名猜一次，媒体库里可改；没标就不管（老工程全是没标的）。
+ * 有了它，选图的下拉能把不合适的图挡在外面，而不是让人套上去之后才发现画歪。
+ */
+export type MediaRole = 'top' | 'front' | 'shadow' | 'wall' | 'floor' | 'token';
+
 export interface MediaMeta {
   id: Id;
   name: string;
   mime: string;
   size: number;
   key?: string; // 浏览器里的存储名（v:内容哈希）。写进去就不改；没有就按 id 存（旧数据）
+  role?: MediaRole; // 用途；缺省 = 没标，什么位置都能用
+  w?: number; // 图片像素宽（导入时解出来的，只用来提示比例）
+  h?: number;
 }
 
 /** 玩家在地图上做的标记：随时间淡去；别人要站得离做标记的人很近才看得到。 */

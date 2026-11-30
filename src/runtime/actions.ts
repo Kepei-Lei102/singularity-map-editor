@@ -13,6 +13,7 @@ import { subKey, terrainBlocksRect } from '../scene/terrain';
 import { groupBounds, hasFineDetail, objectFootprintCells } from '../core/grid';
 import { materialAtCell } from '../scene/material';
 import { objectRect } from '../scene/architecture';
+import { slotProblem } from './mediaSlot';
 import { applyKnowledge, type KnowledgeEffect } from '../rules/interaction';
 import type { CellGroup, Flow, GameMap, LogEntry, MapObject, MediaAttach, MediaMeta, Room, RoomObjectSnapshot, TextureFit, Tier, Token, World } from '../core/types';
 import { newObject } from '../core/defaults';
@@ -1476,6 +1477,9 @@ export function paintCellGroup(mapId: string, groupId: string, cells3: [number, 
 
 /** 绑一张图；null 表示解掉贴图，但组和格子保留。 */
 export function setCellGroupTexture(mapId: string, groupId: string, mediaId: string | null) {
+  const media = mediaId ? getWorld().media.find((m) => m.id === mediaId) : undefined;
+  const problem = mediaId ? slotProblem(media, 'floor') : null;
+  if (problem) { toast(problem); return; }
   update((d) => {
     const m = findMap(d, mapId); if (!m) return;
     const g = m.groups?.find((x) => x.id === groupId); if (!g) return;
@@ -1529,6 +1533,8 @@ export function setObjectTexture(mapId: string, objectId: string, mediaId: strin
   if (media && (media.id !== mediaId || !media.mime.startsWith('image/'))) return null;
   if (!existingMedia && !media) return null;
   if (existingMedia && !existingMedia.mime.startsWith('image/')) return null;
+  const topProblem = slotProblem(existingMedia ?? media, 'top');
+  if (topProblem) { toast(topProblem); return null; }
   const existing = map.groups?.find((g) => g.objectId === objectId);
   const id = existing?.id ?? uid();
   const name = existing?.name ?? `${obj.name}·贴图`;
@@ -1577,6 +1583,9 @@ export function applyObjectLook(mapId: string, ids: string[], patch: ObjectLookP
     || (media?.id === id && media.mime.startsWith('image/'));
   if (patch.topMediaId && !imageOk(patch.topMediaId)) return [];
   if (patch.frontMediaId && !imageOk(patch.frontMediaId)) return [];
+  const slotMeta = (id: string) => world.media.find((m) => m.id === id) ?? (media?.id === id ? media : undefined);
+  if (patch.topMediaId && slotProblem(slotMeta(patch.topMediaId), 'top')) return [];
+  if (patch.frontMediaId && slotProblem(slotMeta(patch.frontMediaId), 'front')) return [];
   if (patch.fit !== undefined && patch.fit !== 'fill' && patch.fit !== 'contain') return [];
   if (patch.opacity !== undefined && !(patch.opacity >= 0 && patch.opacity <= 1)) return [];
   if (patch.artHeight !== undefined && patch.artHeight !== null && !(patch.artHeight > 0 && patch.artHeight <= 6)) return [];
@@ -1681,6 +1690,10 @@ export function setObjectShadow(mapId: string, objectId: string, patch: Partial<
     const o = findMap(d, mapId)?.objects.find((x) => x.id === objectId);
     if (!o) return;
     if (patch.mediaId === null) { delete o.shadow; return; }
+    if (typeof patch.mediaId === 'string') {
+      const bad = slotProblem(getWorld().media.find((m) => m.id === patch.mediaId), 'shadow');
+      if (bad) { toast(bad); return; }
+    }
     const prev = o.shadow;
     const mediaId = patch.mediaId ?? prev?.mediaId;
     if (!mediaId) return;
@@ -1718,6 +1731,11 @@ export function setMapWallSkin(mapId: string, skin: { mediaId?: string | null; t
     const m = findMap(d, mapId); if (!m) return;
     // 正面摘掉＝整张墙皮没了；只改墙顶时不删。
     if (skin.mediaId === null) { delete m.wallSkin; return; }
+    for (const id of [skin.mediaId, skin.topMediaId, skin.doorMediaId, skin.windowMediaId]) {
+      if (typeof id !== 'string') continue;
+      const bad = slotProblem(getWorld().media.find((x) => x.id === id), 'wall');
+      if (bad) { toast(bad); return; }
+    }
     const prev = m.wallSkin;
     const mediaId = skin.mediaId ?? prev?.mediaId;
     if (!mediaId) return;
@@ -1752,6 +1770,8 @@ export function setObjectFrontTexture(mapId: string, objectId: string, mediaId: 
   }
   const meta = world.media.find((m) => m.id === mediaId);
   if (!meta || !meta.mime.startsWith('image/')) return '这张不是图片';
+  const bad = slotProblem(meta, 'front');
+  if (bad) return bad;
   if (!group?.texture) return '先给物件选一张顶视图';
   update((d) => {
     const g = findMap(d, mapId)?.groups?.find((x) => x.objectId === objectId);

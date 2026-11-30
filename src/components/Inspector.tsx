@@ -5,7 +5,7 @@ import { toggleArchitectureDoor } from '../runtime/actions';
 import type { Draft } from 'immer';
 import { useEffect, useRef, useState } from 'react';
 import { canEditMap, getUI, getWorld, setUI, toast, update, useUI, useWorld, worldContext, selectedObjectIds, type UIState } from '../core/store';
-import type { Connection, GameMap, MapObject, Secret, TextureFit, Token, World } from '../core/types';
+import type { Connection, GameMap, MapObject, MediaMeta, Secret, TextureFit, Token, World } from '../core/types';
 import { CONN_LABEL, TIERS, TIER_LABEL } from '../core/types';
 import {
   deleteMap, duplicateMap, fillEmptyCells, findMap, giveMapKnowledge, reshapeMaps, setVisionMode, findObj, fireAttach, hideSecret, itemsAt, jumpTo, resizeMap, revealSecret,
@@ -13,6 +13,7 @@ import {
   addCellGroup, deleteCellGroup, renameCellGroup, setCellGroupTexture, setCellGroupFit, setCellGroupTile, setCellGroupOpacity, setCellGroupZ, setObjectTexture, clearObjectTexture, offerDeleteOrphanBlob,
   applyObjectLook, copyObjectLook, setObjectFrontTexture,
 } from '../runtime/actions';
+import { imageDims, dimsLabel, fitsSlot, ROLE_LABEL, SLOT_LABEL, slotProblem, type MediaSlot } from '../runtime/mediaSlot';
 import { checkSlidingMove, seesSlidingObject, slidingPuzzleForObject } from '../scene/sliding';
 import { CELL_METERS, nearestPc, type Nearest } from '../scene/perception';
 import { cellName, parseCell, rangeName, uid } from '../core/util';
@@ -86,6 +87,26 @@ export function Inspector() {
 }
 
 
+/** 按用途过滤的选图下拉：合用的排前面；不合用的也列出来但置灰，
+ *  让人知道「媒体库里确实有这张，只是它标的是立面」，而不是干脆看不见。 */
+function MediaOptions({ images, slot }: { images: MediaMeta[]; slot: MediaSlot }) {
+  const ok = images.filter((m) => fitsSlot(m, slot));
+  const bad = images.filter((m) => !fitsSlot(m, slot));
+  const label = (m: MediaMeta) => (dimsLabel(m) ? `${m.name} · ${dimsLabel(m)}` : m.name);
+  return (
+    <>
+      {ok.map((m) => <option key={m.id} value={m.id}>{label(m)}</option>)}
+      {bad.map((m) => <option key={m.id} value={m.id} disabled>{m.name}（{ROLE_LABEL[m.role!]}，不能当{SLOT_LABEL[slot]}）</option>)}
+    </>
+  );
+}
+
+/** 已经挂着、但用途对不上的图：老工程里会有（那时还没有用途标注），给一句人话。 */
+function SlotWarn({ images, mediaId, slot }: { images: MediaMeta[]; mediaId?: string | null; slot: MediaSlot }) {
+  const problem = slotProblem(images.find((m) => m.id === mediaId), slot);
+  return problem ? <div className="hint">⚠︎ {problem}</div> : null;
+}
+
 /** 贴图组：地面 / 贴花是纯外观层，不参与规则。 */
 function CellGroups({ world, map, ui, editable }: { world: World; map: GameMap; ui: UIState; editable: boolean }) {
   const [busy, setBusy] = useState(false);
@@ -112,8 +133,9 @@ function CellGroups({ world, map, ui, editable }: { world: World; map: GameMap; 
         await offerDeleteOrphanBlob(file.name, stored);
         return;
       }
+      const dims = await imageDims(file);
       update((d) => {
-        d.media.push({ id, name: file.name, mime: file.type, size: file.size, key: stored!.key });
+        d.media.push({ id, name: file.name, mime: file.type, size: file.size, key: stored!.key, role: 'floor', ...dims });
         const g = findMap(d, map.id)?.groups?.find((x) => x.id === group!.id);
         if (g) g.texture = { mediaId: id, fit: g.texture?.fit ?? 'fill', opacity: g.texture?.opacity ?? 1 };
       });
@@ -149,13 +171,14 @@ function CellGroups({ world, map, ui, editable }: { world: World; map: GameMap; 
           </span></Row>
           <Row label="贴图"><select value={group.texture?.mediaId ?? ''} onChange={(e) => setCellGroupTexture(map.id, group.id, e.target.value || null)}>
             <option value="">不贴图</option>
-            {images.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+            <MediaOptions images={images} slot="floor" />
           </select></Row>
           <label className="upload" title="上传一张图片作为这张图的贴图">
             {busy ? '上传中…' : '上传图片'}
             <input type="file" accept="image/*" disabled={busy} onChange={(e) => { upload(e.target.files?.[0] ?? null); e.target.value = ''; }} />
           </label>
           {group.texture && <TexturePreview mediaId={group.texture.mediaId} />}
+          <SlotWarn images={images} mediaId={group.texture?.mediaId} slot="floor" />
           <Row label="铺法"><select value={group.texture?.fit ?? 'fill'} onChange={(e) => setCellGroupFit(map.id, group.id, e.target.value as TextureFit)}>
             <option value="fill">铺满整组</option>
             <option value="contain">完整放进整组</option>
@@ -447,12 +470,14 @@ export function BatchObjectsPanel({ world, mapId, ids, primaryId, ui }: {
       {edit && <>
         <Row label="套顶图"><select value="" onChange={(e) => { const id = e.target.value; if (id) apply({ topMediaId: id }); }}>
           <option value="">选一张图套到全部…</option>
-          {images.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+          <MediaOptions images={images} slot="top" />
         </select></Row>
         <Row label="套立面"><select value="" onChange={(e) => { const id = e.target.value; if (id) apply({ frontMediaId: id }); }}>
           <option value="">选一张立面图套到全部…</option>
-          {images.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+          <MediaOptions images={images} slot="front" />
         </select></Row>
+        <SlotWarn images={images} mediaId={primaryTex?.mediaId} slot="top" />
+        <SlotWarn images={images} mediaId={primaryTex?.frontMediaId} slot="front" />
         <Row label="铺法"><select value={primaryTex?.fit ?? 'fill'} onChange={(e) => apply({ fit: e.target.value as TextureFit })}>
           <option value="fill">铺满物件</option>
           <option value="contain">完整放进物件</option>
@@ -586,8 +611,9 @@ export function ObjectInspector({ world, mapId, o, ui }: { world: World; mapId: 
           if (!setObjectTexture(mapId, o.id, id)) toast('这张图不能挂到这个物件上');
         }}>
           <option value="">不贴图（用颜色）</option>
-          {images.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+          <MediaOptions images={images} slot="top" />
         </select></Row>
+        <SlotWarn images={images} mediaId={objectTexture?.mediaId} slot="top" />
         <label className="upload" title="上传一张图片作为物件外观">
           {texBusy ? '上传中…' : '上传图片'}
           <input type="file" accept="image/*" disabled={texBusy} onChange={(e) => { uploadTexture(e.target.files?.[0] ?? null); e.target.value = ''; }} />
@@ -605,8 +631,9 @@ export function ObjectInspector({ world, mapId, o, ui }: { world: World; mapId: 
               if (error) toast(error);
             }}>
               <option value="">没有（保持平面）</option>
-              {images.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+              <MediaOptions images={images} slot="front" />
             </select></Row>
+            <SlotWarn images={images} mediaId={objectTexture?.frontMediaId} slot="front" />
             <div className="hint">有立面图，假俯视才把这一件画成立体：顶面用上面的俯视图，正面用它。没有就还是平铺——俯视图硬拉成正面只会糊。</div>
           </>}
           <button className="danger small" onClick={() => clearObjectTexture(mapId, o.id)}>清除贴图</button>

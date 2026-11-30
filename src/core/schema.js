@@ -951,6 +951,10 @@ export function checkWorld(w, migrated = false) {
     if (!safeId(m.id)) fail(`media[${i}].id`, `不合法：${JSON.stringify(m.id)}`);
     str(m.name, `media[${i}].name`); str(m.mime, `media[${i}].mime`); num(m.size, `media[${i}].size`, 0);
     if (m.key !== undefined && !(typeof m.key === 'string' && /^v:[A-Za-z0-9]{1,80}$/.test(m.key))) fail(`media[${i}].key`, `不合法：${JSON.stringify(m.key)}`);
+    // 用途标注是可选的：老工程没有这一项。有就必须是这几个值，别让导出的文件长出别的词。
+    if (m.role !== undefined) oneOf(m.role, ['top', 'front', 'shadow', 'wall', 'floor', 'token'], `media[${i}].role`);
+    if (m.w !== undefined) num(m.w, `media[${i}].w`, 1);
+    if (m.h !== undefined) num(m.h, `media[${i}].h`, 1);
   });
   unique(w.media, 'media');
   const mediaIds = new Set(w.media.map((m) => m.id));
