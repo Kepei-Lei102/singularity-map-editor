@@ -160,6 +160,7 @@ export function Sidebar() {
         <Check label="显示子格线" value={ui.showSubgrid} onChange={(v) => setUI({ showSubgrid: v })} />
         <Check label="显示坐标" value={ui.showRulers} onChange={(v) => setUI({ showRulers: v })} />
         <Check label="显示编号（和给 AI 的图一致）" value={ui.showNumbers} onChange={(v) => setUI({ showNumbers: v })} />
+        <Check label="显示物件名" value={ui.showObjectLabels} onChange={(v) => setUI({ showObjectLabels: v })} />
         <Check label="假俯视（3/4 体积）" value={threeQEnabled(ui)} onChange={(v) => setUI({ show3q: v })} />
         {ui.tool.startsWith('fog') && cur && (
           <>

@@ -516,6 +516,8 @@ export interface UIState {
   showFogInEdit: boolean;
   showNumbers: boolean;
   showRulers: boolean;
+  /** 物件名牌子。默认关：贴图物件上的字会盖住素材，需要时再开。 */
+  showObjectLabels: boolean;
   /** 假俯视（3/4 体积）：不写就按模式（带团/玩家开、编辑/备团关）；写了就是显式覆盖。 */
   show3q?: boolean;
   fine: boolean; // 小格画笔：落点按 1/3 格吸附
@@ -561,6 +563,7 @@ let ui: UIState = {
   cast: null,
   showNumbers: false,
   showRulers: true,
+  showObjectLabels: false,
   show3q: (() => {
     try {
       const v = localStorage.getItem('ts-map-show-3q');

@@ -164,10 +164,14 @@ export function playerWorld(w: World, mapId: string | null = w.playerMapId, pcId
     ...Object.values(pm.seen.materialCells ?? {}),
   ] : []);
   // ghost 物件不画外观图：实时组在 playerMap 已经排除，记忆物件按各自 ghost 过滤，开了下一帧再带上。
+  // 组贴图有正面（frontMediaId）和地板重复（tile）两种走法，正面图也得发过去，
+  // 不然玩家端立体物件的立面全退成物件色块，看着就是一块吊在半空的色板。
+  const groupMedia = (g: { texture?: { mediaId?: string; frontMediaId?: string } | null }) =>
+    g.texture ? [g.texture.mediaId, g.texture.frontMediaId].filter((id): id is string => !!id) : [];
   const usedTextures = new Set([
-    ...(pm?.groups ?? []).flatMap((g) => g.texture ? [g.texture.mediaId] : []),
-    ...(pm?.seen.groups ?? []).flatMap((g) => g.texture ? [g.texture.mediaId] : []),
-    ...(pm?.seen.objects ?? []).filter((r) => !r.ghost).flatMap((r) => r.texture ? [r.texture.mediaId] : []),
+    ...(pm?.groups ?? []).flatMap(groupMedia),
+    ...(pm?.seen.groups ?? []).flatMap(groupMedia),
+    ...(pm?.seen.objects ?? []).filter((r) => !r.ghost).flatMap((r) => r.texture ? [r.texture.mediaId, r.texture.frontMediaId].filter((id): id is string => !!id) : []),
     // 棋子立绘也是要发给玩家的素材，不然玩家端只有圆盘
     ...(pm?.tokens ?? []).flatMap((t) => t.art ? [t.art.down, t.art.up, t.art.side, t.art.walk?.down, t.art.walk?.up, t.art.walk?.side] : []).filter((id): id is string => !!id),
     // 影子层也是素材
@@ -262,7 +266,8 @@ export function playerMap(m: GameMap, L: VisionLayer, pcId?: string): GameMap {
     const x3 = key % fineRows, y3 = Math.floor(key / fineRows);
     return L.fog[Math.floor(y3 / 3) * m.width + Math.floor(x3 / 3)] ?? 0;
   };
-  const copyTexture = (t: CellGroup['texture']) => t ? { mediaId: t.mediaId, ...(t.fit !== undefined ? { fit: t.fit } : {}), ...(t.opacity !== undefined ? { opacity: t.opacity } : {}), ...(t.frontMediaId ? { frontMediaId: t.frontMediaId } : {}) } : undefined;
+  // tile 也得抄：地板按 N×N 格重复，漏了它玩家端就是把整张地板图拉伸铺满。
+  const copyTexture = (t: CellGroup['texture']) => t ? { mediaId: t.mediaId, ...(t.fit !== undefined ? { fit: t.fit } : {}), ...(t.opacity !== undefined ? { opacity: t.opacity } : {}), ...(t.frontMediaId ? { frontMediaId: t.frontMediaId } : {}), ...(t.tile ? { tile: t.tile } : {}) } : undefined;
   const visibleGroup = (g: CellGroup, cells: number[], withFullBounds: boolean): CellGroup => {
     const out: CellGroup = { id: g.id, name: '贴图', cells };
     const texture = copyTexture(g.texture);
@@ -282,8 +287,10 @@ export function playerMap(m: GameMap, L: VisionLayer, pcId?: string): GameMap {
     if (g.objectId) {
       // ghost 物件只画虚线，外观图不发；标签靠 objects.textured 维持“有图”口径。
       if (!visibleObjectIds.has(g.objectId) || ghostObjectIds.has(g.objectId)) return [];
+      // 物件外观组大多不存格子——贴图是按物件脚印铺的，cells 为空是正常情况。
+      // 以前这里把空 cells 直接当"看不见"丢掉，结果玩家端所有立体物件都退成色块。
       const cells = g.cells.filter((key) => fogOf(key) === 1);
-      if (!cells.length) return [];
+      if (g.cells.length && !cells.length) return [];
       const out = visibleGroup(g, cells, cells.length === g.cells.length);
       out.objectId = g.objectId;
       return [out];
@@ -340,6 +347,10 @@ export function playerMap(m: GameMap, L: VisionLayer, pcId?: string): GameMap {
       .map(t => playerToken(t, pcId)),
     objects: visibleObjects.map(o => ({
       id: o.id, kind: o.kind, name: identityKnown(o, pcId) ? o.name : UNKNOWN_OBJECT, x: o.x, y: o.y, w: o.w, h: o.h, anchor: o.anchor, height: o.height, color: o.color, icon: identityKnown(o, pcId) ? o.icon : '',
+      // artHeight 是画出来的高度（立面/遮挡盒都按它算），影子是纯美术；两个都得跟着走，
+      // 不然玩家端的立面和接触阴影都跟主持人端对不上。
+      ...(o.artHeight !== undefined ? { artHeight: o.artHeight } : {}),
+      ...(o.shadow ? { shadow: o.shadow } : {}),
       state: identityKnown(o, pcId) ? o.state : 0, states: identityKnown(o, pcId) ? o.states.map((s, k) => k === o.state ? s : '') : [''], ghost: !!o.blocksWhen && !o.blocksWhen.includes(o.state), ...(texturedObjectIds.has(o.id) ? { textured: true } : {}), notes: '', hidden: false, media: [], secrets: [],
     })),
   };

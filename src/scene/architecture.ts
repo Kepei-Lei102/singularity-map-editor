@@ -103,10 +103,43 @@ export function clipArchitecture(
   return out;
 }
 
+/**
+ * 画之前把细格碎片合回整段墙。
+ * clipArchitecture 产出的记忆格式是 1/3 格的碎片（增量与全量要对得上），但斜投影里墙皮
+ * 是一整段一次画的：碎片落到渲染就是一根根竖条——接缝、重复端头、边上那条黑杠都是这么来的。
+ * 只在渲染前合，记忆里仍存碎片。
+ */
+export function mergeArchitectureRuns(fragments: ArchitectureFragment[]): ArchitectureFragment[] {
+  const buckets = new Map<string, ArchitectureFragment[]>();
+  for (const f of fragments) {
+    const vertical = f.h > f.w;
+    const key = vertical
+      ? `v|${f.material}|${f.x.toFixed(6)}|${f.w.toFixed(6)}`
+      : `h|${f.material}|${f.y.toFixed(6)}|${f.h.toFixed(6)}`;
+    const list = buckets.get(key);
+    if (list) list.push(f); else buckets.set(key, [f]);
+  }
+  const out: ArchitectureFragment[] = [];
+  for (const list of buckets.values()) {
+    const vertical = list[0].h > list[0].w;
+    list.sort((a, b) => (vertical ? a.y - b.y : a.x - b.x));
+    let cur: ArchitectureFragment | null = null;
+    for (const f of list) {
+      if (cur && (vertical ? f.y <= cur.y + cur.h + 1e-9 : f.x <= cur.x + cur.w + 1e-9)) {
+        const end = vertical ? Math.max(cur.y + cur.h, f.y + f.h) : Math.max(cur.x + cur.w, f.x + f.w);
+        if (vertical) cur.h = end - cur.y; else cur.w = end - cur.x;
+      } else {
+        cur = { ...f };
+        out.push(cur);
+      }
+    }
+  }
+  return out;
+}
+
 /** 建筑记忆片段的稳定顺序，避免增量/全量两条路径只是数组顺序不同。 */
 export function sortArchitecture(fragments: ArchitectureFragment[]): ArchitectureFragment[] {
-  return fragments.slice().sort((a, b) => a.x - b.x || a.y - b.y || a.w - b.w || a.h - b.h
-    || (a.material < b.material ? -1 : a.material > b.material ? 1 : 0));
+  return fragments.slice().sort((a, b) => a.x - b.x || a.y - b.y || a.w - b.w || a.h - b.h    || (a.material < b.material ? -1 : a.material > b.material ? 1 : 0));
 }
 
 /** Reject newly solid geometry overlapping people or solid furniture; all state workflows use this. */

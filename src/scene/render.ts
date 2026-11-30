@@ -2,7 +2,7 @@ import { playerObject, playerSeen } from './identity';
 import { objectEnabled } from '../core/objectData.js';
 import { effectiveLayer, visionMembers } from './vision';
 import { visibleArchitectureGeometry } from '../core/architectureData.js';
-import { isArchitectureObject, clipArchitecture, fogAt, tokenPosition } from './architecture';
+import { isArchitectureObject, clipArchitecture, mergeArchitectureRuns, fogAt, tokenPosition } from './architecture';
 import { anyVisible } from './memory';
 import { terrainAtSubcell } from './terrain';
 import { dominantId, fineKeyOf, groupBounds } from '../core/grid';
@@ -33,6 +33,7 @@ export interface RenderOpts {
   showFog: boolean;
   viewer?: string | null; // 玩家视角时以谁的眼睛看（视野各自独立时用他自己那份迷雾，标记也按他算）
   numbers?: boolean; // 显示编号 O1 / Z2 / T1 / C1（和给 AI 的图一致）
+  objectLabels?: boolean; // 物件名牌子；默认不画
   rulers?: boolean; // 画面边缘的坐标尺
   subgrid?: boolean; // 作者辅助线：显示 1/3 小格线；打开时强制按小格渲染
   fineEdit?: boolean; // 作者正处在小格编辑：缩小时也强制显示真实小格
@@ -83,8 +84,11 @@ function drawGroups(ctx: CanvasRenderingContext2D, map: GameMap, list: CellGroup
     if (tile > 0) {
       // 按 N×N 格重复：地板素材一张图里画 N 块砖，就一块砖一格。
       const step = tile * CS;
-      for (let ty = dy; ty < dy + dh; ty += step)
-        for (let tx = dx; tx < dx + dw; tx += step) ctx.drawImage(img, tx, ty, step, step);
+      // 砖缝钉在地图原点，不钉在组包围盒上：玩家端只看得见一部分格子，
+      // 包围盒跟着变，钉在盒子上砖缝就会跟邻组错开，接缝一眼能看出来。
+      const tx0 = Math.floor(dx / step) * step, ty0 = Math.floor(dy / step) * step;
+      for (let ty = ty0; ty < dy + dh; ty += step)
+        for (let tx = tx0; tx < dx + dw; tx += step) ctx.drawImage(img, tx, ty, step, step);
     } else if (texture.fit === 'contain') {
       const nw = (img as HTMLImageElement).naturalWidth || 0, nh = (img as HTMLImageElement).naturalHeight || 0;
       if (nw > 0 && nh > 0) {
@@ -836,11 +840,13 @@ export function render(
     const seenTextures = new Map<string, TextureSpec>();
     for (const r of presented.seen.objects) if (r.texture) seenTextures.set(r.id, r.texture);
     const memoryTextureOf = (ob: MapObject) => seenTextures.get(ob.id);
+    // 灰区的家具也要给棋子让路：同一个柜子可能一半可见、一半只在记忆里，
+    // 两份都会画（各自裁在自己的雾格里），记忆那份不淡出就会把站在前面的人整个盖住。
     drawObjects(presented.seen.objects.map(fromMemory).filter(ob => {
       for (let y = ob.y; y < ob.y + ob.h; y++) for (let x = ob.x; x < ob.x + ob.w; x++)
         if (fogAt(map, map, x + .5, y + .5) === 2) return true;
       return false;
-    }), 2, memoryTextureOf, false);
+    }), 2, memoryTextureOf);
   }
   if (!player) map.objects.filter(ob => objectEnabled(map, ob) && ob.kind === 'zone').forEach(ob => drawZone(ctx, ob,
     o.selection?.type === 'object' && o.selection.id === ob.id || o.tool === 'zone', view.zoom));
@@ -868,15 +874,18 @@ export function render(
         [(map.architecture || map.objects.some(isArchitectureObject)) ? clipArchitecture(map, map) : clipArchitecture(map, map, 1, map.architectureFragments ?? []), true],
       ];
   if (threeQ) {
-    for (const [fragments, fade] of wallSets) for (const r of fragments) items.push({
+    // 南北走向的墙只能看见墙顶一条，软影要往房间内侧铺：拿地图中线判哪边是里。
+    const midX = map.width * CS / 2;
+    // 碎片先合回整段再画：墙皮是整段铺的，碎片单独画就是一排竖条。
+    for (const [fragments, fade] of wallSets) for (const r of mergeArchitectureRuns(fragments)) items.push({
       base: (r.y + r.h) * CS, fade: fade && occludesWall(r),
-      draw: (alpha) => drawWallFragment(ctx, r, view.zoom, alpha, map.wallSkin, imageOf),
+      draw: (alpha) => drawWallFragment(ctx, r, view.zoom, alpha, map.wallSkin, imageOf, (r.x + r.w / 2) < midX ? 1 : -1),
     });
     // 棋子也进队列：脚底 y 就是它的 base。柜子在南边就会盖住人，再淡到 35% 露出人。
     for (const t of map.tokens) if (tokenShown(t)) items.push({ base: tokenPosition(t).y * CS, fade: false, draw: () => drawToken(t) });
     items.sort((a, b) => a.base - b.base);
     for (const it of items) it.draw(it.fade ? 0.35 : 1);
-  } else for (const [fragments] of wallSets) drawArchitectureFlat(fragments);
+  } else for (const [fragments] of wallSets) drawArchitectureFlat(mergeArchitectureRuns(fragments));
 
   // 连接点
   for (const c of world.connections) {
@@ -904,7 +913,9 @@ export function render(
 
   // Only the representative label is drawn for objects sharing an anchor cell.
   // This is display aggregation: all object footprints and interactions stay intact.
-  for (const { objects, fog, textureOf } of labelSets) {
+  // 物件名牌子默认不画：贴图物件上的字会盖住素材本身，要看名字去检查器。
+  // 不传就按旧行为画（测试、外部预览用）；编辑器显式传 ui.showObjectLabels，默认 false。
+  for (const { objects, fog, textureOf } of (o.objectLabels ?? true ? labelSets : [])) {
     if (fog) { ctx.save(); ctx.clip(clipPathFor(fog)); }
     const stacks = new Map<string, MapObject[]>();
     for (const ob of objects) {

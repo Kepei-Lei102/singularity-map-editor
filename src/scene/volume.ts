@@ -335,6 +335,7 @@ function imageSize(img: CanvasImageSource): { w: number; h: number } {
 export function drawWallFragment(
   ctx: CanvasRenderingContext2D, r: ArchitectureFragment, zoom: number, alpha: number,
   skin?: WallSkin, imageOf?: (mediaId: string) => CanvasImageSource | null,
+  inside?: -1 | 0 | 1,
 ): void {
   const L = r.x * CS, R = (r.x + r.w) * CS, base = (r.y + r.h) * CS;
   const w = R - L;
@@ -346,6 +347,39 @@ export function drawWallFragment(
     ctx.setLineDash([2, 2]);
     ctx.strokeRect(L, r.y * CS, w, r.h * CS);
     ctx.setLineDash([]);
+    ctx.restore();
+    return;
+  }
+
+  // 南北走向的墙：这是斜投影（screenX = X，screenY = Y − Z），侧立面永远侧对镜头，
+  // 竖直方向上只剩下墙顶那一条。以前把它当正面墙画，墙皮被挤进 4px、下摆的护墙板
+  // 压成一条黑杠——就是一格边上看不见来历的黑条条。
+  // 现在按"墙顶带"画：宽度至少 CS*0.2，两侧压暗，再往房间里铺一道软影。
+  if (r.h > r.w * 1.5) {
+    const capW = Math.max(w, CS * 0.2);
+    const x0 = (L + R) / 2 - capW / 2;
+    const y0 = r.y * CS;
+    const len = Math.max(1, r.h * CS * TOP_DEPTH);
+    ctx.save();
+    ctx.globalAlpha *= alpha;
+    ctx.fillStyle = r.material === 'glass' ? '#9fe4f5' : r.material === 'door' ? '#a37c4c' : '#565b50';
+    ctx.fillRect(x0, y0, capW, len);
+    const edge = Math.max(0.8, capW * 0.16);
+    ctx.fillStyle = 'rgba(0,0,0,0.38)';
+    ctx.fillRect(x0, y0, edge, len);
+    ctx.fillRect(x0 + capW - edge, y0, edge, len);
+    if (inside) {
+      const dir = inside > 0 ? 1 : -1;
+      const edgeX = dir > 0 ? x0 + capW : x0;
+      const farX = edgeX + dir * CS * 0.7;
+      const g = ctx.createLinearGradient(edgeX, 0, farX, 0);
+      if (typeof g?.addColorStop === 'function') {
+        g.addColorStop(0, 'rgba(0,0,0,0.20)');
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(Math.min(edgeX, farX), y0, CS * 0.7, len);
+      }
+    }
     ctx.restore();
     return;
   }
@@ -442,6 +476,17 @@ export function drawWallFragment(
   // 压暗底部，按住地面
   ctx.fillStyle = 'rgba(0,0,0,0.26)';
   ctx.fillRect(L, base - Math.max(2, CS * 0.08), w, Math.max(2, CS * 0.08));
+
+  // 墙脚再往房间里铺一小段软影：墙才不是贴在格线上的纸片
+  if (inside !== 0) {
+    const g = ctx.createLinearGradient(0, base, 0, base + CS * 0.45);
+    if (typeof g?.addColorStop === 'function') {
+      g.addColorStop(0, 'rgba(0,0,0,0.16)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(L, base, w, CS * 0.45);
+    }
+  }
 
   ctx.restore();
 }
