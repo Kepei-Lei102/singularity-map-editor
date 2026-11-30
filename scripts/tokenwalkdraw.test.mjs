@@ -24,7 +24,11 @@ globalThis.window = { setTimeout: () => 0, open: () => ({ closed: false, postMes
 globalThis.BroadcastChannel = class { postMessage() {} };
 globalThis.Path2D = class { moveTo() {} lineTo() {} rect() {} arc() {} closePath() {} };
 const api = createRequire(import.meta.url)(bundle);
-after(() => rm(temp, { recursive: true, force: true }));
+const origPerformance = globalThis.performance;
+after(() => {
+  globalThis.performance = origPerformance;
+  return rm(temp, { recursive: true, force: true });
+});
 
 const still = { tag: 'S', naturalWidth: 400, naturalHeight: 300 };
 const sheet = { tag: 'W', naturalWidth: 400, naturalHeight: 300 };
@@ -49,13 +53,13 @@ function ctxRecorder() {
   return { ctx, calls };
 }
 
-function fixture() {
+function fixture(tokenId = 't1') {
   const w = api.emptyWorld();
   const m = w.maps[0];
   m.fog.fill(1);
   m.seen.cells = m.cells.slice();
   m.tokens = [{
-    id: 't1', pcId: null, name: '甲', color: '#4a90d9', x: 5, y: 5, facing: '南',
+    id: tokenId, pcId: null, name: '甲', color: '#4a90d9', x: 5, y: 5, facing: '南',
     art: {
       down: 'T-down', up: 'T-up', side: 'T-side', height: 2,
       walk: { down: 'W-down', up: 'W-up', side: 'W-side', cols: 4, fps: 8 },
@@ -79,12 +83,13 @@ function renderOnce(map, t) {
 }
 
 test('站着画静态帧，走起来画走图条并逐帧推进', () => {
-  const map = fixture();
+  const map = fixture('t-a');
+  const tokId = 't-a';
   const t0 = 1000;
   const standing = renderOnce(map, t0);
   assert.deepEqual(standing.drawImage.map((c) => c.args[0].tag), ['S'], '站着是静态立绘');
 
-  api.update((d) => { d.maps[0].tokens.find((t) => t.id === 't1').x = 6; });
+  api.update((d) => { d.maps[0].tokens.find((t) => t.id === tokId).x = 6; });
   const moving = mapOf(map.id);
   const walking = renderOnce(moving, t0 + 150);
   assert.deepEqual(walking.drawImage.map((c) => c.args[0].tag), ['W'], '位置一变就该换走图条');
@@ -97,9 +102,10 @@ test('站着画静态帧，走起来画走图条并逐帧推进', () => {
 });
 
 test('停下来 260ms 后回到静态帧', () => {
-  const map = fixture();
+  const map = fixture('t-b');
+  const tokId = 't-b';
   renderOnce(map, 2000);
-  api.update((d) => { d.maps[0].tokens.find((t) => t.id === 't1').y = 6; });
+  api.update((d) => { d.maps[0].tokens.find((t) => t.id === tokId).y = 6; });
   const moved = mapOf(map.id);
   assert.deepEqual(renderOnce(moved, 2100).drawImage.map((c) => c.args[0].tag), ['W']);
   assert.deepEqual(renderOnce(moved, 2250).drawImage.map((c) => c.args[0].tag), ['W'], '260ms 内都算在走');
@@ -107,11 +113,12 @@ test('停下来 260ms 后回到静态帧', () => {
 });
 
 test('没有走图条的角色走动时不换图', () => {
-  const map = fixture();
-  api.update((d) => { d.maps[0].tokens.find((t) => t.id === 't1').art.walk = undefined; });
+  const map = fixture('t-c');
+  const tokId = 't-c';
+  api.update((d) => { d.maps[0].tokens.find((t) => t.id === tokId).art.walk = undefined; });
   const plain = mapOf(map.id);
   renderOnce(plain, 3000);
-  api.update((d) => { d.maps[0].tokens.find((t) => t.id === 't1').x = 6; });
+  api.update((d) => { d.maps[0].tokens.find((t) => t.id === tokId).x = 6; });
   const moved = mapOf(map.id);
   assert.deepEqual(renderOnce(moved, 3050).drawImage.map((c) => c.args[0].tag), ['S']);
 });

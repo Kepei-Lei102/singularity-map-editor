@@ -409,7 +409,8 @@ function fromMemory(r: SeenObject): MapObject {
 const fogMaskCache = new Map<string, { fog: number[]; grey: string; black: string; canvas: HTMLCanvasElement }>();
 function fogMaskFor(map: GameMap, width: number, height: number, grey: string, black: string): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
-  const hit = fogMaskCache.get(map.id);
+  const key = `${map.id}|${grey}|${black}`;
+  const hit = fogMaskCache.get(key);
   if (hit && hit.fog === map.fog && hit.grey === grey && hit.black === black
     && hit.canvas.width === width && hit.canvas.height === height) return hit.canvas;
   const canvas = document.createElement('canvas');
@@ -422,7 +423,7 @@ function fogMaskFor(map: GameMap, width: number, height: number, grey: string, b
     g.fillStyle = f === 2 ? grey : black;
     g.fillRect(x, y, 1, 1);
   }
-  fogMaskCache.set(map.id, { fog: map.fog, grey, black, canvas });
+  fogMaskCache.set(key, { fog: map.fog, grey, black, canvas });
   return canvas;
 }
 
@@ -1121,6 +1122,17 @@ function drawTokenArt(
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(soft, 0, 0, map.width, map.height, 0, 0, map.width * CS, map.height * CS);
+      // 遮罩只覆盖地图矩形；地图外是「没看过」，四边补黑，不然地图一缩小就露出底色。
+      const bx0 = x0 * CS, by0 = y0 * CS, bx1 = (x1 + 1) * CS, by1 = (y1 + 1) * CS;
+      const mw = map.width * CS, mh = map.height * CS;
+      ctx.fillStyle = black;
+      if (bx0 < 0) ctx.fillRect(bx0, by0, Math.min(bx1, 0) - bx0, by1 - by0);
+      if (bx1 > mw) { const sx = Math.max(bx0, mw); ctx.fillRect(sx, by0, bx1 - sx, by1 - by0); }
+      const cx0 = Math.max(bx0, 0), cx1 = Math.min(bx1, mw);
+      if (cx1 > cx0) {
+        if (by0 < 0) ctx.fillRect(cx0, by0, cx1 - cx0, Math.min(by1, 0) - by0);
+        if (by1 > mh) { const sy = Math.max(by0, mh); ctx.fillRect(cx0, sy, cx1 - cx0, by1 - sy); }
+      }
       ctx.restore();
     } else {
       for (let y = y0; y <= y1; y++)
