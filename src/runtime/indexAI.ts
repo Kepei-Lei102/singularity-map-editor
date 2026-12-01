@@ -3,7 +3,7 @@
 // 和流程图那套一样：浏览器里不存 API Key，复制清单 / 贴回 JSON 都由作者经手。
 import { getWorld, update } from '../core/store';
 import type { MediaMeta, ObjectPrefab, World } from '../core/types';
-import { normalizeCategory } from './actions';
+import { normalizeCategory } from '../core/util';
 
 export interface IndexAssignments {
   media: Record<string, string>;
@@ -112,9 +112,11 @@ export function applyIndexReply(a: IndexAssignments): { media: number; prefabs: 
 
 /** 直连「本场 AI」网关做分类：和顾问共用 /__ai-session 鉴权，走 /__ai-index。密钥只用于这一次请求。 */
 export interface IndexAISettings { protocol: 'responses' | 'chat-completions'; baseURL: string; model: string }
+export interface IndexImage { name?: string; dataUrl: string }
 
-export async function requestIndexAI(settings: IndexAISettings, context: string, apiKey: string, signal: AbortSignal): Promise<string> {
+export async function requestIndexAI(settings: IndexAISettings, context: string, apiKey: string, signal: AbortSignal, images: IndexImage[] = []): Promise<string> {
   if (context.length > 200_000) throw new Error('素材清单超过 200,000 字符，先按分类缩小范围');
+  if (images.length > 16) throw new Error('一次最多让 AI 看 16 张缩略图');
   let boot: Response;
   try { boot = await fetch('/__ai-session', { cache: 'no-store', credentials: 'same-origin', signal }); }
   catch { throw new Error('连不上本机 AI 网关：要用主持人启动器打开，单文件版没有网关'); }
@@ -123,9 +125,63 @@ export async function requestIndexAI(settings: IndexAISettings, context: string,
   if (typeof token !== 'string' || !token) throw new Error('AI 网关会话无效');
   const res = await fetch('/__ai-index', { method: 'POST', credentials: 'same-origin', signal,
     headers: { 'Content-Type': 'application/json', 'X-AI-Token': token },
-    body: JSON.stringify({ ...settings, context, apiKey }) });
+    body: JSON.stringify({ ...settings, context, apiKey, ...(images.length ? { images } : {}) }) });
   const data = await res.json().catch(() => ({} as Record<string, unknown>));
   if (!res.ok) throw new Error(typeof data.error === 'string' ? data.error : 'AI 网关请求失败');
   if (typeof data.text !== 'string') throw new Error('AI 网关没有返回文本');
   return data.text;
+}
+
+/** 批量导入时让 AI 看缩略图猜分类：每条候选带一个短 id（d0…），图片按同样顺序发过去。 */
+export interface DraftGuessItem { id: string; name: string; category: string; image: string }
+
+export function buildDraftContext(items: readonly DraftGuessItem[], existing: readonly string[] = []): string {
+  const lines = items.map((it, i) => `${i + 1}. id=${it.id} 名字=${it.name} 现有分类=${it.category || '（空）'}`);
+  return `这是《奇点之后》地图编辑器「批量导入」的物件缩略图。图 1 对应下面第 1 条，依次对应。
+
+请结合图片外观和名字，判断每件东西是什么，给它一个分类路径。分类用 / 隔开，最多三层，例如 "家具/卧室/床"、"墙面/墙皮"、"地面/砖"。
+只返回一个 JSON，不要解释：
+{"drafts":{"物件id":"分类路径"}}
+拿不准的写 ""；只写下面出现过的 id。
+
+## 清单
+${lines.join('\n')}
+
+## 已有分类
+${existing.length ? existing.map((c) => `- ${c}`).join('\n') : '（还没有）'}
+`;
+}
+
+/** 解析看图分类的回复。只认 drafts 里字符串值。 */
+export function parseDraftReply(text: string): Record<string, string> | { error: string } {
+  const raw = text?.trim() ?? '';
+  if (!raw) return { error: 'AI 没有返回内容。' };
+  const fence = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const body = (fence ? fence[1] : raw).trim();
+  let data: unknown;
+  try { data = JSON.parse(body); } catch { return { error: 'AI 的回复不是合法 JSON。' }; }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return { error: 'AI 的回复顶层要是对象。' };
+  const drafts = (data as { drafts?: unknown }).drafts;
+  if (!drafts || typeof drafts !== 'object' || Array.isArray(drafts)) return { error: 'AI 的回复里没有 drafts。' };
+  const out: Record<string, string> = {};
+  for (const [id, cat] of Object.entries(drafts as Record<string, unknown>)) {
+    if (typeof cat === 'string' && /^d\d+$/.test(id)) out[id] = cat;
+  }
+  if (!Object.keys(out).length) return { error: 'AI 没给出任何分类。' };
+  return out;
+}
+
+export async function requestDraftClassify(
+  settings: IndexAISettings, items: readonly DraftGuessItem[], apiKey: string, signal: AbortSignal,
+  existing: readonly string[] = [],
+): Promise<Record<string, string> | { error: string }> {
+  if (!items.length) return { error: '没有可看的图。' };
+  if (items.length > 16) return { error: '一次最多看 16 张。' };
+  const text = await requestIndexAI(settings, buildDraftContext(items, existing), apiKey, signal,
+    items.map((it) => ({ name: it.id, dataUrl: it.image })));
+  const parsed = parseDraftReply(text);
+  if ('error' in parsed) return parsed;
+  const allowed = new Set(items.map((it) => it.id));
+  const known = Object.fromEntries(Object.entries(parsed).filter(([id]) => allowed.has(id)));
+  return Object.keys(known).length ? known : { error: 'AI 没给出清单里的分类。' };
 }

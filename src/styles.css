@@ -649,3 +649,5 @@ label.check.off { opacity: 0.45; }
 .pf-role.on { color: var(--text); border-color: var(--accent); }
 .pf-import-extra { display: flex; gap: 6px; align-items: center; margin-top: 4px; font-size: 12px; }
 .pf-import-file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.pf-lib-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 0 0 6px; }
+.pf-lib-note { flex: 1 1 100%; font-size: 11px; color: var(--muted); line-height: 1.45; }

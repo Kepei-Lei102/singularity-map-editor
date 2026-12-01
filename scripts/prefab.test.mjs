@@ -21,6 +21,7 @@ export * from './src/runtime/actions';
 export * from './src/runtime/indexAI';
 export * from './src/runtime/prefabLib';
 export * from './src/runtime/prefabImport';
+export * from './src/runtime/prefabFile';
 export { playerWorld } from './src/runtime/hostSession';`,
     resolveDir: root,
   },
@@ -284,4 +285,52 @@ test('全局库的 AI 分类应用只动全局，未知 id 会报出来', () => 
   const cat = api.getPrefabCatalog();
   assert.equal(cat.media.find((m) => m.id === 'gm1').category, '家具/储物');
   assert.equal(cat.prefabs.find((p) => p.id === 'pf-a').category, '家具/储物/柜');
+});
+
+const libMedia = { id: 'lib-m1', name: '床-顶视', mime: 'image/png', size: 3, role: 'top', key: 'v:aaa', category: '家具/卧室' };
+const libPrefab = { id: 'lib-p1', name: '床', icon: '', color: '#888', w: 2, h: 3, height: 1, category: '家具/卧室', texture: { mediaId: 'lib-m1', fit: 'fill' } };
+
+test('库文件：导出再导入，目录和图片都回来，图片重新按内容存', async () => {
+  const built = await api.buildLibraryZip({ media: [libMedia], prefabs: [libPrefab] }, {
+    loadBlob: async () => new Blob([Uint8Array.from([9, 8, 7])], { type: 'image/png' }),
+  });
+  assert.ok(built.blob.size > 100);
+  assert.deepEqual(built.missing, []);
+  const read = await api.readLibraryZip(built.blob, { storeBlob: async () => ({ key: 'v:bbb' }) });
+  assert.equal(read.prefabs.length, 1);
+  assert.equal(read.prefabs[0].id, 'lib-p1');
+  assert.equal(read.media.length, 1);
+  assert.equal(read.media[0].id, 'lib-m1');
+  assert.equal(read.media[0].key, 'v:bbb');
+  assert.equal(read.media[0].category, '家具/卧室');
+  assert.deepEqual(read.missing, []);
+});
+
+test('库文件：缺图的元件不导出，缺文件会列出来', async () => {
+  const built = await api.buildLibraryZip({ media: [libMedia], prefabs: [libPrefab] }, { loadBlob: async () => undefined });
+  assert.deepEqual(built.missing, ['lib-m1']);
+  assert.deepEqual(built.droppedPrefabs, ['床']);
+  const read = await api.readLibraryZip(built.blob, { storeBlob: async () => ({ key: 'v:ccc' }) });
+  assert.equal(read.prefabs.length, 0);
+  assert.equal(read.media.length, 0);
+  assert.deepEqual(read.missing, []); // 导出时已经报过这张缺图，坏元件没进文件
+});
+
+test('库文件：不是这个格式就拒绝', async () => {
+  await assert.rejects(() => api.readLibraryZip(new Blob(['not a zip'])));
+  const { default: JSZip } = await import('jszip');
+  const zip = new JSZip();
+  zip.file('library.json', JSON.stringify({ kind: 'other', version: 1 }));
+  const blob = await zip.generateAsync({ type: 'blob' });
+  await assert.rejects(() => api.readLibraryZip(blob), /不是这个编辑器导出的素材库/);
+});
+
+test('库文件：缺图的元件在合并时不进来，并报出名字', async () => {
+  const { default: JSZip } = await import('jszip');
+  const zip = new JSZip();
+  zip.file('library.json', JSON.stringify({ kind: 'ts-prefab-library', version: 1, prefabs: [libPrefab], media: [] }));
+  const blob = await zip.generateAsync({ type: 'blob' });
+  const read = await api.readLibraryZip(blob, { storeBlob: async () => ({ key: 'v:x' }) });
+  assert.equal(read.prefabs.length, 0);
+  assert.deepEqual(read.droppedPrefabs, ['床']);
 });

@@ -30,6 +30,8 @@ export interface ServerOptions {
   maxRooms?: number;
   maxConnections?: number;
   allowNoOrigin?: boolean;
+  /** 先于静态页面处理某些请求（发布包的 AI 网关用）；返回 true 表示已经接管。 */
+  beforeRequest?: (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => boolean;
 }
 
 export interface StartedServer {
@@ -121,6 +123,7 @@ export function createServer(options: ServerOptions = {}): StartedServer {
   };
 
   const http = createHttpServer((req, res) => {
+    if (options.beforeRequest?.(req, res)) return;
     const url = new URL(req.url ?? '/', 'http://placeholder');
     // 路径要解码：中文文件名（示例工程、媒体）都是百分号编码过来的。
     let path: string;

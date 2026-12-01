@@ -34,6 +34,17 @@ export const INDEX_SYSTEM = `你是地图编辑器的素材索引助手。用户
 - 只写有把握的条目；不确定的不要写（或写空字符串 "" 表示未分类）。
 - 不要改名字、不要编 id；一件东西只能有一个分类。`;
 
+/** 看图分类用的系统提示词：只回 drafts，图片按顺序对应清单。 */
+export const INDEX_VISION_SYSTEM = `你是地图编辑器的素材索引助手。用户会给你几张物件缩略图，以及一份按顺序编号的清单（id、名字、现有分类）。
+请结合图片外观和名字，判断这件东西是什么，给它一个分类路径。只返回一个 JSON 对象，不要 Markdown、不要解释：
+{"drafts":{"物件id":"分类路径"}}
+
+规则：
+- 分类用路径式，层级用 / 隔开，最多三层，例如 "家具/卧室/床"、"墙面/墙皮"、"地面/砖"。
+- 尽量复用清单里的「已有分类」；确实没有合适的再新建，新建要短、具体。
+- 看不清、拿不准的留空字符串 ""，不要瞎猜。
+- 只写清单里出现过的 id，一件东西只能有一个分类。`;
+
 /**
  * 意图匹配的系统提示词。跟顾问那套完全分开：
  * 顾问要「只能建议、不许执行」并返回 changes 结构；这里只要一个动作名。
@@ -135,14 +146,24 @@ function isLoopbackEndpoint(endpoint) {
   try { return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(endpoint).hostname); } catch { return false; }
 }
 
-/** 素材索引端点接受的请求字段：只要一段上下文，不要对话历史。 */
+/** 素材索引端点接受的请求字段：只要一段上下文，不要对话历史；可选附缩略图。 */
 function indexPayload(payload) {
-  if (!object(payload) || Object.keys(payload).some(k => !['protocol', 'baseURL', 'model', 'context', 'apiKey'].includes(k))) reject(400, '索引请求字段无效');
+  if (!object(payload) || Object.keys(payload).some(k => !['protocol', 'baseURL', 'model', 'context', 'apiKey', 'images'].includes(k))) reject(400, '索引请求字段无效');
   const endpoint = advisorEndpoint(payload.baseURL, payload.protocol);
   if (!string(payload.model, 200) || !/^[\w.\-:/]+$/.test(payload.model)) reject(400, '模型名无效');
   if (!string(payload.context, 200_000)) reject(400, '素材清单为空或超过 200,000 字符');
   if (payload.apiKey !== undefined && (typeof payload.apiKey !== 'string' || payload.apiKey.length > 4096 || /[\r\n\x00]/.test(payload.apiKey))) reject(400, 'API Key 格式无效');
-  return { endpoint, model: payload.model, context: payload.context, apiKey: payload.apiKey };
+  const images = payload.images === undefined ? [] : payload.images;
+  if (!Array.isArray(images) || images.length > 16) reject(400, '缩略图最多 16 张');
+  let imageChars = 0;
+  for (const img of images) {
+    if (!object(img) || Object.keys(img).some(k => !['name', 'dataUrl'].includes(k))) reject(400, '缩略图格式无效');
+    if (!string(img.dataUrl, 70_000) || !/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(img.dataUrl)) reject(400, '缩略图必须是 png/jpeg/webp 的 data URL');
+    if (img.name !== undefined && !string(img.name, 80)) reject(400, '缩略图名字太长');
+    imageChars += img.dataUrl.length;
+  }
+  if (imageChars > 400_000) reject(413, '缩略图总量超过上限');
+  return { endpoint, model: payload.model, context: payload.context, apiKey: payload.apiKey, images };
 }
 
 /** 意图端点接受的请求字段，比顾问那套窄。 */
@@ -233,12 +254,19 @@ export function mountAIGateway(middlewares, { token = randomBytes(32).toString('
         }
         if (route === '/__ai-index') {
           const payload = await body(req, controller.signal, uploadTimeoutMs);
-          const { endpoint, model, context } = indexPayload(payload);
+          const { endpoint, model, context, images } = indexPayload(payload);
           let key = payload.apiKey || env.OPENAI_API_KEY || '';
           if (!string(key, 4096) || /[\r\n\x00]/.test(key)) reject(400, '请填写此次请求的 API Key，或设置启动器 OPENAI_API_KEY');
+          const system = images.length ? INDEX_VISION_SYSTEM : INDEX_SYSTEM;
           const request = payload.protocol === 'responses'
-            ? { model, instructions: INDEX_SYSTEM, input: [{ role: 'user', content: context }], max_output_tokens: 4096, stream: false, store: false }
-            : { model, messages: [{ role: 'system', content: INDEX_SYSTEM }, { role: 'user', content: context }], max_completion_tokens: 4096, stream: false, store: false };
+            ? { model, instructions: system, input: [{ role: 'user', content: images.length ? [
+              { type: 'input_text', text: context },
+              ...images.map(img => ({ type: 'input_image', image_url: img.dataUrl })),
+            ] : context }], max_output_tokens: 4096, stream: false, store: false }
+            : { model, messages: [{ role: 'system', content: system }, { role: 'user', content: images.length ? [
+              { type: 'text', text: context },
+              ...images.map(img => ({ type: 'image_url', image_url: { url: img.dataUrl } })),
+            ] : context }], max_completion_tokens: 4096, stream: false, store: false };
           const upstreamPromise = fetchImpl(endpoint, { method: 'POST', redirect: 'error', signal: controller.signal,
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }, body: JSON.stringify(request) });
           key = '';

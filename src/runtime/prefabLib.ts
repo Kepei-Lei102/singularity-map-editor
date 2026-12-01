@@ -61,6 +61,11 @@ export function reloadPrefabCatalog() {
 }
 
 export const getPrefabCatalog = () => catalog;
+
+// 同一个浏览器另开一个标签页改了库，这边跟着重读；没有 window（测试）就跳过。
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (e) => { if (e.key === KEY) reloadPrefabCatalog(); });
+}
 export const usePrefabCatalog = () => useSyncExternalStore(
   (l) => { listeners.add(l); return () => { listeners.delete(l); }; },
   () => catalog,
@@ -91,8 +96,8 @@ export function updateGlobalPrefab(id: string, patch: Partial<Pick<ObjectPrefab,
   if (patch.category !== undefined) { const c = normalizeCategory(patch.category); if (c) next.category = c; else delete next.category; }
   if (patch.color !== undefined) next.color = patch.color;
   if (patch.icon !== undefined) next.icon = patch.icon;
-  if (patch.w !== undefined) next.w = Math.max(1, Math.round(patch.w));
-  if (patch.h !== undefined) next.h = Math.max(1, Math.round(patch.h));
+  if (patch.w !== undefined) next.w = Math.min(200, Math.max(1, Math.round(patch.w)));
+  if (patch.h !== undefined) next.h = Math.min(200, Math.max(1, Math.round(patch.h)));
   if (patch.height !== undefined) next.height = Math.max(0, patch.height);
   if (patch.artHeight !== undefined) next.artHeight = Math.max(0, patch.artHeight);
   publish({ ...catalog, prefabs: catalog.prefabs.map((x) => (x.id === id ? next : x)) }, true);

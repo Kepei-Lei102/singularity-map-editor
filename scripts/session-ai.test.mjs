@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import http from 'node:http';
 import { build } from 'esbuild';
-import { advisorEndpoint, INDEX_SYSTEM, mountAIGateway } from './ai-gateway.mjs';
+import { advisorEndpoint, INDEX_SYSTEM, INDEX_VISION_SYSTEM, mountAIGateway } from './ai-gateway.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const temp = await mkdtemp(join(tmpdir(), 'ts-session-ai-'));
@@ -342,5 +342,63 @@ test('client index request uses the host gateway and reports missing gateway cle
     await assert.rejects(() => api.requestIndexAI({ protocol: 'responses', baseURL: 'x', model: 'm' }, 'x'.repeat(200001), '', new AbortController().signal), /200,000/);
     globalThis.fetch = async () => { throw new Error('no gateway'); };
     await assert.rejects(() => api.requestIndexAI({ protocol: 'responses', baseURL: 'x', model: 'm' }, '清单', '', new AbortController().signal), /网关/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('index gateway supports optional thumbnails for judging pictures, but only data URLs', async t => {
+  let sent;
+  const { send } = await gateway(t, { fetchImpl: async (url, opts) => {
+    sent = { url, body: JSON.parse(opts.body) };
+    return url.endsWith('/responses')
+      ? jsonResponse({ status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '{"drafts":{"d0":"家具/卧室/床"}}' }] }] })
+      : jsonResponse({ choices: [{ finish_reason: 'stop', message: { content: '{"drafts":{"d0":"家具/卧室/床"}}' } }] });
+  } });
+  const dataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==';
+  const base = { protocol: 'responses', baseURL: 'https://api.openai.com/v1', model: 'gpt-test', apiKey: 'one-shot-key', context: '图 1: d0 床' };
+  const images = [{ name: 'd0', dataUrl }];
+  const res = await send({ ...base, images }, {}, '/__ai-index');
+  assert.equal(res.status, 200);
+  assert.equal(sent.body.instructions, INDEX_VISION_SYSTEM);
+  assert.equal(sent.body.input[0].content[0].type, 'input_text');
+  assert.equal(sent.body.input[0].content[0].text, '图 1: d0 床');
+  assert.deepEqual(sent.body.input[0].content[1], { type: 'input_image', image_url: dataUrl });
+
+  const chat = await send({ ...base, protocol: 'chat-completions', images }, {}, '/__ai-index');
+  assert.equal(chat.status, 200);
+  assert.equal(sent.body.messages[0].content, INDEX_VISION_SYSTEM);
+  assert.equal(sent.body.messages[1].content[0].type, 'text');
+  assert.deepEqual(sent.body.messages[1].content[1], { type: 'image_url', image_url: { url: dataUrl } });
+  assert.equal(JSON.stringify(sent.body).includes('one-shot-key'), false);
+
+  for (const bad of [
+    { ...base, images: [{ dataUrl: 'https://example.com/x.png' }] },
+    { ...base, images: [{ dataUrl: 'data:text/html;base64,YQ==' }] },
+    { ...base, images: [{ dataUrl: 'data:image/png;base64,' + 'A'.repeat(70001) }] },
+    { ...base, images: Array.from({ length: 17 }, () => ({ dataUrl })) },
+  ]) assert.equal((await send(bad, {}, '/__ai-index')).status, 400);
+});
+
+test('client can ask the AI to look at import thumbnails and parse draft categories', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    let body;
+    globalThis.fetch = async (url, opts) => {
+      if (url === '/__ai-session') return jsonResponse({ token: 'transport-token' });
+      body = JSON.parse(opts.body);
+      return jsonResponse({ text: '{"drafts":{"d0":"家具/卧室/床","d1":"","d9":"地面"}}' });
+    };
+    const items = [
+      { id: 'd0', name: '床', category: '', image: 'data:image/jpeg;base64,AAA' },
+      { id: 'd1', name: '柜子', category: '家具', image: 'data:image/jpeg;base64,BBB' },
+    ];
+    const r = await api.requestDraftClassify({ protocol: 'responses', baseURL: 'https://api.openai.com/v1', model: 'gpt-test' }, items, 'one-shot-key', new AbortController().signal, ['家具/卧室']);
+    assert.deepEqual(r, { d0: '家具/卧室/床', d1: '' });
+    assert.equal(body.images.length, 2);
+    assert.equal(body.images[0].dataUrl, 'data:image/jpeg;base64,AAA');
+    assert.match(body.context, /d0 名字=床/);
+    assert.ok(body.context.includes('家具/卧室'));
+    assert.equal(api.buildDraftContext(items, ['家具/卧室']), body.context);
+    assert.deepEqual(api.parseDraftReply('```json\n{"drafts":{"d0":"家具"}}\n```'), { d0: '家具' });
+    assert.match(api.parseDraftReply('{"drafts":{"bad":"x"}}').error, /没给出/);
   } finally { globalThis.fetch = originalFetch; }
 });

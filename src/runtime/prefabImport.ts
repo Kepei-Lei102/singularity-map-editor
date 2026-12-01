@@ -32,6 +32,34 @@ const ROLE_SUFFIX: Array<{ role: ImportRole; re: RegExp }> = [
 ];
 export const ROLE_LABEL: Record<ImportRole, string> = { top: '顶视', front: '立面', shadow: '影子' };
 
+/** 把图片缩成小 JPEG data URL，给「看图分类」用；透明底铺白，避免看成黑块。 */
+export async function makeThumbnail(file: Blob, max = 160): Promise<string> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error('图片读不出来'));
+      img.src = url;
+    });
+    const w0 = img.naturalWidth || img.width, h0 = img.naturalHeight || img.height;
+    if (!w0 || !h0) throw new Error('图片尺寸是空的');
+    const scale = Math.min(1, max / Math.max(w0, h0));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(w0 * scale));
+    canvas.height = Math.max(1, Math.round(h0 * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('画不了缩略图');
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const data = canvas.toDataURL('image/jpeg', 0.7);
+    if (data.length > 65_000) throw new Error('缩略图太大');
+    return data;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 const dirsOf = (path: string) => path.replace(/\\/g, '/').split('/').slice(0, -1).filter((s) => s && !s.startsWith('.'));
 const baseNameOf = (path: string) => path.replace(/\\/g, '/').split('/').pop() ?? '';
 
@@ -96,7 +124,7 @@ export async function commitImport(
   const prefabs: ObjectPrefab[] = [];
   const skipped: string[] = [];
   const errors: string[] = [];
-  const w = Math.max(1, Math.round(defaults.w)), h = Math.max(1, Math.round(defaults.h));
+  const w = Math.min(200, Math.max(1, Math.round(defaults.w))), h = Math.min(200, Math.max(1, Math.round(defaults.h)));
   const height = Math.max(0, defaults.height);
   for (const d of drafts) {
     if (!d.top) { skipped.push(`${d.name}（没有顶视图）`); continue; }

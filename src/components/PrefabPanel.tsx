@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { canEditMap, getUI, setUI, toast, useUI, useWorld } from '../core/store';
 import {
-  copyGlobalPrefabToProject, copyPrefabToGlobal, deletePrefab, refreshGlobalFromObject, refreshPrefabFromObject,
+  copyGlobalPrefabToProject, copyPrefabToGlobal, deletePrefab, exportGlobalLibrary, importGlobalLibrary, refreshGlobalFromObject, refreshPrefabFromObject,
   renamePrefab, saveObjectToGlobal, savePrefabFromObject, setMediaCategory, setPrefabCategory,
 } from '../runtime/actions';
 import { applyGlobalAssignments, removeGlobalPrefab, setGlobalMediaCategory, updateGlobalPrefab, usePrefabCatalog } from '../runtime/prefabLib';
-import { assignImportRole, commitImport, parseImportFiles, ROLE_LABEL, type ImportDraft, type ImportFile, type ImportRole } from '../runtime/prefabImport';
-import { applyIndexReply, buildIndexContext, buildIndexContextFor, collectCategories, collectCategoriesOf, parseIndexReply, requestIndexAI } from '../runtime/indexAI';
+import { assignImportRole, commitImport, makeThumbnail, parseImportFiles, ROLE_LABEL, type ImportDraft, type ImportFile, type ImportRole } from '../runtime/prefabImport';
+import { normalizeCategory } from '../core/util';
+import { applyIndexReply, buildIndexContext, buildIndexContextFor, collectCategories, collectCategoriesOf, parseIndexReply, requestDraftClassify, requestIndexAI, type DraftGuessItem } from '../runtime/indexAI';
 import { loadAdvisorSettings, saveAdvisorSettings, type AdvisorSettings } from '../runtime/sessionAI';
 import { useBlobUrl } from '../runtime/media';
 import type { ObjectPrefab } from '../core/types';
@@ -71,12 +72,18 @@ export function PrefabPanel() {
   const [impBusy, setImpBusy] = useState(false);
   const [impNote, setImpNote] = useState('');
   const [impSkipped, setImpSkipped] = useState<Set<string>>(new Set());
+  const [libBusy, setLibBusy] = useState(false);
+  const [libNote, setLibNote] = useState('');
+  const [impAiKey, setImpAiKey] = useState('');
+  const [impAiBusy, setImpAiBusy] = useState(false);
+  const impAiAbort = useRef<AbortController | null>(null);
+  const libInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   const zipInput = useRef<HTMLInputElement>(null);
   const aiKey = useRef<HTMLInputElement>(null);
   const aiAbort = useRef<AbortController | null>(null);
 
-  useEffect(() => () => { aiAbort.current?.abort(); }, []);
+  useEffect(() => () => { aiAbort.current?.abort(); impAiAbort.current?.abort(); }, []);
   useEffect(() => { folderInput.current?.setAttribute('webkitdirectory', ''); }, [impOpen]);
 
   const global = usePrefabCatalog();
@@ -218,6 +225,67 @@ export function PrefabPanel() {
     if (r.prefabs) toast(impTarget === 'global' ? '已导入全局库' : '已导入本工程');
   }
 
+  async function exportLib() {
+    setLibBusy(true); setLibNote('正在打包库…');
+    try {
+      const r = await exportGlobalLibrary();
+      setLibNote(`已导出 ${r.prefabs} 件、${r.media} 张图（${Math.round(r.bytes / 1024)} KB）${r.missing ? `；缺 ${r.missing} 张图，跳过 ${r.dropped} 件坏元件` : ''}。`);
+      toast('素材库已导出');
+    } catch (e) {
+      setLibNote(`导出失败：${e instanceof Error ? e.message : '未知错误'}`);
+    } finally {
+      setLibBusy(false);
+    }
+  }
+
+  async function importLib(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setLibBusy(true); setLibNote('正在合并库文件…');
+    try {
+      const r = await importGlobalLibrary(file);
+      setLibNote(`合并了 ${r.prefabs} 件、${r.media} 张图${r.dropped ? `；跳过 ${r.dropped} 件缺图的元件` : ''}${r.missing.length ? `；缺 ${r.missing.length} 张图（${r.missing.slice(0, 3).join('、')}）` : ''}。同 id 的按文件里的覆盖。`);
+      toast('已合并素材库');
+    } catch (err) {
+      setLibNote(`合并失败：${err instanceof Error ? err.message : '文件不对'}`);
+    } finally {
+      setLibBusy(false);
+    }
+  }
+
+  async function aiGuessImport() {
+    const candidates = drafts.filter((d) => !impSkipped.has(d.key) && d.top).slice(0, 16);
+    if (!candidates.length) { setImpNote('没有带顶视图的图可看。'); return; }
+    setImpAiBusy(true); setImpNote('正在做缩略图、交给 AI…');
+    const controller = new AbortController();
+    impAiAbort.current = controller;
+    try {
+      const items: DraftGuessItem[] = [];
+      for (let i = 0; i < candidates.length; i++) {
+        try {
+          items.push({ id: `d${i}`, name: candidates[i].name, category: candidates[i].category, image: await makeThumbnail(candidates[i].top!.file) });
+        } catch { /* 这张读不出来，跳过 */ }
+      }
+      if (!items.length) throw new Error('缩略图都读不出来');
+      const r = await requestDraftClassify(aiSettings, items, impAiKey, controller.signal, cats);
+      if ('error' in r) { setImpNote(`AI 看图标分类：${r.error}`); return; }
+      const keyOf = new Map(items.map((it) => [it.id, candidates[Number(it.id.slice(1))]?.key]));
+      const updates = new Map<string, string>();
+      for (const [id, cat] of Object.entries(r)) {
+        const key = keyOf.get(id);
+        const clean = normalizeCategory(cat);
+        if (key && clean) updates.set(key, clean);
+      }
+      setDrafts((list) => list.map((d) => (updates.has(d.key) ? { ...d, category: updates.get(d.key)! } : d)));
+      setImpNote(`AI 看了 ${items.length} 张图，预填了 ${updates.size} 件分类；确认名字/尺寸后再导入${candidates.length < drafts.filter((d) => d.top).length ? '（只看了前 16 件）' : ''}。`);
+    } catch (err) {
+      if (!controller.signal.aborted) setImpNote(`AI 看图标分类失败：${err instanceof Error ? err.message : '未知错误'}`);
+    } finally {
+      setImpAiBusy(false); impAiAbort.current = null; setImpAiKey('');
+    }
+  }
+
   function changeAISettings(patch: Partial<AdvisorSettings>) {
     const next = { ...aiSettings, ...patch };
     setAiSettings(next);
@@ -250,14 +318,22 @@ export function PrefabPanel() {
     }>
       <div className="pf-scope">
         <button className={`pf-scope-btn ${scope === 'project' ? 'on' : ''}`}
-          onClick={() => { setScope('project'); setCat(''); setEditing(null); setUI({ pendingGlobalPrefab: null }); }}>
+          onClick={() => { setScope('project'); setCat(''); setEditing(null); setUI({ pendingPrefab: null, pendingGlobalPrefab: null }); }}>
           本工程 <span className="pf-count">{w.prefabs?.length ?? 0}</span>
         </button>
         <button className={`pf-scope-btn ${scope === 'global' ? 'on' : ''}`}
-          onClick={() => { setScope('global'); setCat(''); setEditing(null); setUI({ pendingPrefab: null }); }}>
+          onClick={() => { setScope('global'); setCat(''); setEditing(null); setUI({ pendingPrefab: null, pendingGlobalPrefab: null }); }}>
           全局库 <span className="pf-count">{global.prefabs.length}</span>
         </button>
       </div>
+      {scope === 'global' && (
+        <div className="pf-lib-row">
+          <button className="small" disabled={libBusy || (!global.prefabs.length && !global.media.length)} onClick={exportLib} title="把全局库打成 .tslib.zip，给另一台机器导入">导出库文件</button>
+          <button className="small" disabled={libBusy} onClick={() => libInput.current?.click()} title="合并另一台机器导出的 .tslib.zip">合并库文件</button>
+          <input ref={libInput} type="file" accept=".zip,application/zip" style={{ display: 'none' }} onChange={importLib} />
+          <span className="pf-lib-note">{libNote}</span>
+        </div>
+      )}
       <div className="pf-tabs">
         <button className={tab === 'object' ? 'on' : ''} onClick={() => { setTab('object'); setMediaSel(null); }}>物件</button>
         <button className={tab === 'media' ? 'on' : ''} onClick={() => { setTab('media'); setEditing(null); }}>贴图</button>
@@ -438,6 +514,12 @@ export function PrefabPanel() {
               <label>高度 m <input type="number" min={0} step={0.1} value={impHeight} style={{ width: 64 }}
                 onChange={(e) => setImpHeight(Math.max(0, Number(e.target.value) || 0))} /></label>
             </div>
+            <div className="inline">
+              <input type="password" style={{ flex: 1 }} placeholder="API Key（看图分类用；只用于这次请求）"
+                value={impAiKey} onChange={(e) => setImpAiKey(e.target.value)} autoComplete="off" />
+              <button className="small" disabled={impAiBusy || !drafts.some((d) => d.top)} onClick={aiGuessImport}>{impAiBusy ? '正在看…' : 'AI 看图标分类'}</button>
+            </div>
+            <div className="hint">只发前 16 件、160px 的缩略图到你填的接口；需要支持看图的模型。AI 只预填分类，名字和尺寸确认后再导入。</div>
             {drafts.length > 0 && (
               <div className="pf-import-list">
                 {drafts.slice(0, 120).map((d) => {

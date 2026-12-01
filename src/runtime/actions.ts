@@ -25,6 +25,7 @@ import { TIER_LABEL } from '../core/types';
 import { download, normalizeCategory, uid } from '../core/util';
 import { contentKey, delBlob, getRaw, listStored, mediaChanged, putBlobs, storageKey } from './media';
 import { appendToGlobal, getPrefabCatalog, replaceGlobalLook } from './prefabLib';
+import { buildLibraryZip, readLibraryZip } from './prefabFile';
 import { checkRoomObjects, checkWorld, repairDoorOpenStates, repairWorld } from '../core/schema.js';
 import { allSlots, dropSlot, loadSlot, saveSlot } from '../core/persist';
 import { isOnlineTransport, send } from './sync';
@@ -1780,6 +1781,21 @@ export function copyPrefabToGlobal(prefabId: string): boolean {
     .filter((m): m is MediaMeta => !!m);
   appendToGlobal([{ ...structuredClone(p), id: uid() }], used);
   return true;
+}
+
+/** 导出全局库为 .tslib.zip（目录 + 图片）。返回数量，UI 负责提示缺图。 */
+export async function exportGlobalLibrary(): Promise<{ prefabs: number; media: number; missing: number; dropped: number; bytes: number }> {
+  const r = await buildLibraryZip(getPrefabCatalog());
+  const stamp = new Date().toISOString().slice(0, 10);
+  download(`素材库-${stamp}.tslib.zip`, r.blob);
+  return { prefabs: r.prefabs, media: r.media, missing: r.missing.length, dropped: r.droppedPrefabs.length, bytes: r.blob.size };
+}
+
+/** 从库文件合并进全局库（同 id 覆盖；图片按内容哈希去重）。 */
+export async function importGlobalLibrary(file: Blob): Promise<{ prefabs: number; media: number; missing: string[]; dropped: number }> {
+  const r = await readLibraryZip(file);
+  appendToGlobal(r.prefabs, r.media);
+  return { prefabs: r.prefabs.length, media: r.media.length, missing: r.missing, dropped: r.droppedPrefabs.length };
 }
 
 /** 把全局库里的元件复制进本工程（媒体缺什么补什么），返回工程内的新元件 id。 */
