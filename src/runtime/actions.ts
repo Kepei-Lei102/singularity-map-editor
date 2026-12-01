@@ -977,6 +977,8 @@ export function exportWorldJson() {
 
 /** 用命令行带文件启动时才有：存回硬盘（见 scripts/open.mjs）。 */
 export async function checkDiskTarget() {
+  // 单文件版是 file:// 直接打开的，没有本机服务可问。跳过去，免得控制台留一条 CORS 报错。
+  if (location.protocol === 'file:') return;
   try {
     const r = await fetch('/__save-target');
     if (r.ok) { const j = await r.json(); saveToken = j.token ?? ''; setUI({ diskTarget: j.path as string }); }

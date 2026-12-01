@@ -1,7 +1,7 @@
 // 现有的同源窗口 / BroadcastChannel / postMessage 实现。
 // 主持端这边：world 只 postMessage 给已绑定的玩家窗口，广播只传会话占用/存活。
 // 玩家端这边：只认打开它的那个主持人窗口。
-import { hostOriginForPlayer, playerWindowOrigin, messageTarget } from '../core/deployment';
+import { hostOriginForPlayer, playerWindowOrigin, messageTarget, sameOrigin } from '../core/deployment';
 import { isSyncMsg, type SyncMsg } from './messages';
 import type { Transport, TransportMessageMeta, TransportRole } from './transport';
 
@@ -112,7 +112,7 @@ class LocalTransport implements Transport {
       : e.data.type === 'hello'
         ? [playerWindowOrigin()]
         : [location.origin, playerWindowOrigin()];
-    if (e.origin && !allowed.includes(e.origin)) return;
+    if (e.origin && !allowed.some((o) => sameOrigin(o, e.origin))) return;
     // 主持端这边：自己的窗口（另一个编辑器标签、BroadcastChannel）来自本机 origin，
     // 玩家窗口来自配置的玩家 origin——分端口部署时这两个不一样，得都认。
     if (this.role === 'host' && e.source && !CROSS_ORIGIN_FROM_PLAYER.has(e.data.type)) return;

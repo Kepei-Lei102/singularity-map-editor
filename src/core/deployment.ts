@@ -26,4 +26,15 @@ export const playerWindowOrigin = () => configuredPlayerOrigin() ?? location.ori
 export const playerWindowBase = (): string => { const o = playerWindowOrigin(); return o === location.origin ? '' : `${o}/`; };
 /** 玩家窗口该往哪边回话：部署时钉住的地址；开发时玩家窗口和主持人是同一个源，回当前来源。 */
 export const hostOriginForPlayer = () => configuredHostOrigin() ?? location.origin;
-export const messageTarget = (value: string) => value === 'null' ? '*' : value;
+/**
+ * 双击打开的单个 HTML 文件（file://）：`location.origin` 是 'file://'，
+ * 而浏览器给窗口间消息报的来源是 'null'。两种写法都得认成"同一个本机页面"，
+ * 否则单文件版的玩家窗口永远收不到世界（postMessage 直接被拒）。
+ */
+const isLocalFile = (value: string) => value === 'file://' || value === 'null';
+/** 两个来源是不是同一个。file:// 和 'null' 互相当成相等，其余严格比较。 */
+export const sameOrigin = (a: string, b: string) => (isLocalFile(a) || isLocalFile(b))
+  ? isLocalFile(a) && isLocalFile(b)
+  : a === b;
+/** 发消息时的 targetOrigin；file:// 页面只能发 '*'，因为有内容的窗口来源是 'null'。 */
+export const messageTarget = (value: string) => isLocalFile(value) ? '*' : value;

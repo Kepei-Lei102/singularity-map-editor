@@ -9,6 +9,39 @@ import { build } from 'esbuild';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const host = 'http://localhost:5178', player = 'http://localhost:5179';
+test('single-file build opened from file:// can still push the world to its player window', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ts-file-'));
+  try {
+    const storage = () => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: k => m.delete(k) }; };
+    globalThis.localStorage = storage(); globalThis.sessionStorage = storage();
+    const fileUrl = 'file:///Users/someone/%E5%9C%B0%E5%9B%BE%E7%BC%96%E8%BE%91%E5%99%A8.html';
+    globalThis.location = { origin: 'file://', href: fileUrl, search: '' };
+    let handlers = []; let opened;
+    globalThis.window = { setTimeout: () => 0, setInterval: () => 0, addEventListener: (n, f) => { if (n === 'message') handlers.push(f); }, removeEventListener: () => {}, open: (url) => (opened = { url, closed: false, messages: [], postMessage(data, target) { this.messages.push({ data, target }); } }) };
+    globalThis.BroadcastChannel = class { postMessage() {} addEventListener() {} removeEventListener() {} };
+    const file = join(dir, 'file.cjs');
+    await build({ stdin: { contents: `export * from './src/core/deployment';export * from './src/runtime/sync';export * from './src/core/store';export * from './src/core/defaults';`, resolveDir: root }, outfile: file, bundle: true, platform: 'node', format: 'cjs', logLevel: 'silent', define: { 'import.meta.env': JSON.stringify({}) } });
+    const api = createRequire(import.meta.url)(file);
+    const w = api.emptyWorld(); w.party = [{ id: 'a', name: 'Alice', tags: [], color: '#fff' }];
+    const m = api.newMap('test', 'real', 0, 6, 6, 'floor', false); m.autoFog = false; m.fog.fill(1); w.maps = [m]; w.playerMapId = m.id; api.replaceWorld(w);
+    api.openPlayerWindow('a');
+    api.send({ type: 'world', world: api.getWorld() });
+    // 发出去的目标必须是 '*'：拿 'file://' 当 targetOrigin 会被浏览器拒掉（接收窗口的来源是 'null'）。
+    assert.equal(opened.messages.at(-1).target, '*');
+    // 玩家窗口回话时 e.origin 是 'null'，也要认。
+    // file:// 下打开的是本页的相对地址（`?view=player&…`），要带 base 才能解析
+    const binding = new URL(opened.url, fileUrl).searchParams.get('binding');
+    assert.ok(binding, `玩家窗口地址里要有 binding：${opened.url}`);
+    const received = [];
+    api.listenAsEditor((msg) => received.push(msg));
+    for (const f of handlers) f({ origin: 'null', source: opened, data: { type: 'hello', binding, __ts: 'ts-map', seq: 'h1', from: 'p', inst: 'p', born: 1, to: api.SESSION } });
+    assert.equal(received.length, 1, 'null 来源的 hello 也要认');
+    // 别的来源仍然要挡住。
+    for (const f of handlers) f({ origin: 'file://evil', source: opened, data: { type: 'hello', binding, __ts: 'ts-map', seq: 'h2', from: 'p', inst: 'p', born: 1, to: api.SESSION } });
+    assert.equal(received.length, 1);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 test('split ports pin origins and bindings, keep player role fixed, and reconnect after refresh', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'ts-deployment-'));
   try {
