@@ -514,12 +514,12 @@ label.check.off { opacity: 0.45; }
 .tag { background: #33404f; color: #bcd7ee; border-radius: 4px; padding: 0 4px; font-size: 10px; }
 .tag-front { background: #4a3a52; color: #e3c7f2; }
 .art-center { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-width: 0; padding: 16px; }
-.art-showcase { display: flex; gap: 16px; align-items: flex-start; }
+.art-showcase { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; align-items: flex-start; }
 .art-prev { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px; }
 .art-prev canvas { display: block; width: 320px; height: 340px; border-radius: 6px; }
 .art-prev-label { font-size: 11px; color: var(--muted); margin-bottom: 4px; }
 .art-note { color: var(--muted); font-size: 12px; max-width: 640px; text-align: center; }
-.art-slots { width: 340px; border-left: 1px solid var(--line); padding: 12px; overflow: auto; }
+.art-slots { width: 380px; border-left: 1px solid var(--line); padding: 12px; overflow: auto; }
 .art-title { margin: 0 0 8px; font-size: 15px; }
 .art-slot { border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-bottom: 10px; display: grid; gap: 6px; background: var(--panel); }
 .art-slot-head { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
@@ -541,7 +541,7 @@ label.check.off { opacity: 0.45; }
 .recap-flow { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .recap-flow .flow-panel { flex: 1 1 auto; height: auto !important; border-top: 0; }
 .recap-log .log { max-height: none; }
-.art-prev-wide canvas { width: 640px; height: 420px; }
+.art-prev-wide canvas { width: min(640px, 100%); height: auto; aspect-ratio: 640 / 420; }
 
 .art-triple { display: flex; gap: 8px; margin-top: 6px; }
 .art-triple label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--muted); }
@@ -549,3 +549,43 @@ label.check.off { opacity: 0.45; }
 
 .art-walk-row { display: flex; align-items: center; gap: 8px; font-size: 12px; margin: 4px 0; }
 .art-walk-row .muted { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 美术台改版：一排素材卡 → 提示一行 → 选图就在下面 → 参数收进折叠 */
+.art-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.art-head .art-title { margin: 0; }
+.art-chip { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid #3f4a3f; color: var(--ok); background: #1c231c; white-space: nowrap; }
+.art-chip.warn { border-color: #5a4a3a; color: #e0b170; background: #241d14; }
+.art-strip { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; margin-bottom: 8px; }
+.art-card { position: relative; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 5px; display: grid; gap: 3px; min-width: 0; }
+.art-card.sel { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.art-card.miss { border-style: dashed; border-color: #5a4a3a; background: #1a1813; }
+.art-card-pic { height: 62px; padding: 0; border: 1px solid #262832; border-radius: 5px; background: #101014; overflow: hidden; cursor: pointer; display: grid; place-items: center; }
+.art-card-img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.art-card-add { display: grid; justify-items: center; gap: 2px; color: #a08a5f; font-size: 11px; }
+.art-card-add b { font-size: 18px; font-weight: 400; line-height: 1; }
+.art-card-add i { font-style: normal; }
+.art-card-x { position: absolute; right: 4px; top: 4px; width: 18px; height: 18px; line-height: 1; padding: 0; border-radius: 4px; border: 1px solid #3a3a44; background: #0009; color: #cfcbc2; cursor: pointer; }
+.art-card-x:hover { color: #fff; border-color: var(--danger); }
+.art-card-name { font-size: 11px; text-align: center; color: #c9c5bb; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.art-card-size { font-size: 10px; text-align: center; color: var(--muted); }
+.art-card.miss .art-card-name { color: #a08a5f; }
+.art-hint { color: var(--muted); font-size: 11.5px; line-height: 1.5; margin: 0 0 8px; }
+.art-fold { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 7px 9px; margin-top: 2px; }
+.art-fold summary { cursor: pointer; font-size: 12px; display: flex; justify-content: space-between; gap: 8px; }
+.art-fold summary span { color: var(--muted); font-size: 11px; }
+.art-fold-body { display: grid; gap: 6px; padding-top: 8px; }
+.art-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.art-chip-btn { font-size: 11px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--line); background: #1e2027; color: #b9b5ab; cursor: pointer; }
+.art-chip-btn.on { border-color: var(--accent); background: var(--accent); color: #1b1c22; }
+.art-chip-btn.dim { color: #6d6a63; }
+.art-pick-wrap { display: grid; gap: 8px; }
+.art-picker-head { font-size: 13px; font-weight: 600; }
+.art-tile { position: relative; height: 78px; padding: 0 0 14px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); overflow: hidden; cursor: pointer; display: grid; grid-template-rows: 1fr 14px; }
+.art-tile .art-thumb, .art-tile .art-thumb-empty { width: 100%; height: 100%; object-fit: cover; }
+.art-tile-role { position: absolute; left: 4px; top: 4px; font-size: 9px; line-height: 14px; padding: 0 3px; border-radius: 3px; background: #0009; color: #dfe3ef; }
+.art-tile-size { font-size: 9px; color: var(--muted); text-align: center; align-self: center; }
+.art-tile.off { opacity: .32; filter: grayscale(1); cursor: not-allowed; }
+.art-tile-why { position: absolute; left: 0; right: 0; bottom: 14px; font-size: 9px; color: #e0b170; text-align: center; background: #0009; }
+.art-dot { width: 15px; height: 15px; border-radius: 3px; font-size: 10px; line-height: 13px; text-align: center; border: 1px solid var(--line); }
+.art-dot.on { border-color: #5b6178; background: #3a4152; color: #dfe3ef; }
+.art-dot.miss { border-style: dashed; border-color: #5a4a3a; color: #8a7760; }

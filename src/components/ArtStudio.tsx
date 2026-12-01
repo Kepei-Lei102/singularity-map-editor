@@ -5,7 +5,7 @@ import { clearObjectTexture, setMapWallSkin, setObjectArtHeight, setObjectFrontT
 import { useBlobUrl } from '../runtime/media';
 import { fitsSlot, slotProblem, type MediaSlot } from '../runtime/mediaSlot';
 import { subscribeTexture, textureImage, textureRevision } from '../scene/texture';
-import { drawVolumeObject, drawWallFragment, isVolume, volumeGeom } from '../scene/volume';
+import { drawVolumeObject, drawWallFragment, isVolume, volumeGeom, WALL_CELLS } from '../scene/volume';
 import { drawObject } from '../scene/render';
 import { isArchitectureObject } from '../scene/architecture';
 import type { ArchitectureFragment, GameMap, MapObject, MediaMeta, TextureFit, Token, WallSkin } from '../core/types';
@@ -27,29 +27,57 @@ const SLOT_OF: Record<PickSlot, MediaSlot> = {
   'tok-walk-down': 'token', 'tok-walk-up': 'token', 'tok-walk-side': 'token',
 };
 
+const ROLE_TEXT: Record<MediaSlot, string> = { top: '顶图', front: '立面', shadow: '影子', wall: '墙皮', floor: '地板', token: '棋子' };
+const ROLE_GLYPH: Record<MediaSlot, string> = { top: '顶', front: '立', shadow: '影', wall: '墙', floor: '地', token: '棋' };
+
 /**
- * 图墙：能用的排前面，不能用的照样列出来，但置灰、写清原因。
- * 直接把不合用的藏掉，人会以为图丢了。
+ * 图墙：按用途筛（默认只看能用的），能用的在前；不合用的照样列出来、置灰写原因。
+ * 每张带用途角标和像素尺寸——画师认图，也认比例。
  */
 function MediaGrid({ images, slot, onPick }: { images: PickImage[]; slot: MediaSlot; onPick: (id: string) => void }) {
-  const ok = images.filter((m) => fitsSlot(m, slot));
-  const blocked = images.filter((m) => !fitsSlot(m, slot));
+  const [mode, setMode] = useState<'fit' | 'all' | MediaSlot>('fit');
+  const shown = mode === 'all' ? images
+    : mode === 'fit' ? images.filter((m) => fitsSlot(m, slot))
+    : images.filter((m) => m.role === mode);
+  const ok = shown.filter((m) => fitsSlot(m, slot));
+  const blocked = shown.filter((m) => !fitsSlot(m, slot));
+  const count = (key: 'fit' | 'all' | MediaSlot) => key === 'fit'
+    ? images.filter((m) => fitsSlot(m, slot)).length
+    : key === 'all' ? images.length : images.filter((m) => m.role === key).length;
+  const chip = (key: 'fit' | 'all' | MediaSlot, text: string) => (
+    <button key={key} className={`art-chip-btn${mode === key ? ' on' : ''}${count(key) === 0 ? ' dim' : ''}`}
+      onClick={() => setMode(key)}>{text}{count(key) > 0 ? ` ${count(key)}` : ''}</button>
+  );
   return (
-    <>
+    <div className="art-pick-wrap">
+      <div className="art-chips">
+        {chip('fit', '能用的')}
+        {chip('all', '全部')}
+        {(Object.keys(ROLE_TEXT) as MediaSlot[]).map((r) => chip(r, ROLE_TEXT[r]))}
+      </div>
       {images.length === 0 && <div className="hint">媒体库里还没有图片。去「媒体库」标签上传。</div>}
+      {images.length > 0 && shown.length === 0 && <div className="hint">这一类还没有图。</div>}
       <div className="art-media-grid">
         {ok.map((m) => (
-          <button key={m.id} className="art-media" title={`${m.name}｜${m.role ?? '没标用途'}`} onClick={() => onPick(m.id)}><Thumb id={m.id} /></button>
+          <button key={m.id} className="art-tile" onClick={() => onPick(m.id)}
+            title={`${m.name}｜${m.role ? ROLE_TEXT[m.role] : '没标用途'}｜${m.w ?? '?'}×${m.h ?? '?'}`}>
+            {m.role && <span className="art-tile-role">{ROLE_GLYPH[m.role]}</span>}
+            <Thumb id={m.id} />
+            <span className="art-tile-size">{m.w ?? '?'}×{m.h ?? '?'}</span>
+          </button>
         ))}
-        {blocked.map((m) => {
-          const why = slotProblem(m, slot);
-          return (
-            <button key={m.id} className="art-media off" disabled title={`${m.name}｜${why ?? '用途不合'}`}><Thumb id={m.id} /></button>
-          );
-        })}
+        {blocked.map((m) => (
+          <button key={m.id} className="art-tile off" disabled
+            title={`${m.name}｜${slotProblem(m, slot) ?? '用途不合'}`}>
+            {m.role && <span className="art-tile-role">{ROLE_GLYPH[m.role]}</span>}
+            <Thumb id={m.id} />
+            <span className="art-tile-size">{m.w ?? '?'}×{m.h ?? '?'}</span>
+            <span className="art-tile-why">{slotProblem(m, slot) ?? '用途不符'}</span>
+          </button>
+        ))}
       </div>
-      {blocked.length > 0 && <div className="hint">{blocked.length} 张图用途不合用，已置灰（鼠标停上去看原因）。</div>}
-    </>
+      {blocked.length > 0 && <div className="hint">{blocked.length} 张用途不合用，已置灰；要用它就去媒体库改用途。</div>}
+    </div>
   );
 }
 
@@ -57,6 +85,35 @@ function Thumb({ id }: { id: string }) {
   const url = useBlobUrl(id);
   if (!url) return <span className="art-thumb-empty" aria-hidden="true" />;
   return <img className="art-thumb" src={url} alt="" />;
+}
+
+/** 素材格里的缩略图（有图才挂，不拿空 id 去查）。 */
+function CardThumb({ id }: { id: string }) {
+  const url = useBlobUrl(id);
+  return url ? <img className="art-card-img" src={url} alt="" /> : <span className="art-card-img" />;
+}
+
+/**
+ * 一个素材格：有图显示缩略图、名字和像素尺寸；没有就虚线框写「缺这张」。
+ * 点格子＝换图，右上角 × ＝摘掉——一排卡片替掉了原来的「选图 / 摘掉」按钮。
+ */
+function MediaCard({ label, media, selected, onPick, onClear, clearTitle }: {
+  label: string; media?: MediaMeta; selected: boolean;
+  onPick: () => void; onClear: () => void;
+  /** × 实际删掉什么，和格子名字不一定一样（墙皮 × 会连墙顶/门/窗一起摘）。 */
+  clearTitle?: string;
+}) {
+  return (
+    <div className={`art-card${selected ? ' sel' : ''}${media ? '' : ' miss'}`}>
+      <button className="art-card-pic" onClick={onPick}
+        title={media ? `${label}：${media.name}（${media.w ?? '?'}×${media.h ?? '?'}）` : `${label}：还没选，点这里挑`}>
+        {media ? <CardThumb id={media.id} /> : <span className="art-card-add"><b>＋</b><i>缺这张</i></span>}
+      </button>
+      {media && <button className="art-card-x" title={clearTitle ?? `摘掉${label}`} onClick={onClear}>×</button>}
+      <div className="art-card-name">{label}</div>
+      <div className="art-card-size">{media ? `${media.w ?? '?'}×${media.h ?? '?'}` : '—'}</div>
+    </div>
+  );
 }
 
 function checker(ctx: CanvasRenderingContext2D, w: number, h: number) {
@@ -82,6 +139,13 @@ export function ArtStudio({ map }: { map: GameMap }) {
   const images = world.media.filter((m) => m.mime.startsWith('image/'));
   // 图片是异步解码的：解码完成会推进 revision，预览靠它重画一次。
   const texRev = useSyncExternalStore(subscribeTexture, textureRevision);
+  // 墙面四件套的状态点：填了的实心，缺的虚线框——不用点进去就知道缺哪张。
+  const wallDots = [
+    { k: '皮', on: !!map.wallSkin?.mediaId },
+    { k: '顶', on: !!map.wallSkin?.topMediaId },
+    { k: '门', on: !!map.wallSkin?.doorMediaId },
+    { k: '窗', on: !!map.wallSkin?.windowMediaId },
+  ];
 
   const choose = (mediaId: string) => {
     if (pick === 'wall') { setMapWallSkin(map.id, { mediaId }); setPick(null); return; }
@@ -118,7 +182,9 @@ export function ArtStudio({ map }: { map: GameMap }) {
         </div>
         <button className={`art-row ${wallMode ? 'on' : ''}`} onClick={() => { setSelId(WALL_ROW); setPick(null); }}>
           <span className="art-row-name">🧱 墙面（整张图）</span>
-          <span className="art-row-tags">{map.wallSkin ? <span className="tag">皮</span> : null}</span>
+          <span className="art-row-tags">
+            {wallDots.map(({ k, on }) => <span key={k} className={`art-dot${on ? ' on' : ' miss'}`}>{k}</span>)}
+          </span>
         </button>
         {map.tokens.map((t) => (
           <button key={t.id} className={`art-row ${token?.id === t.id ? 'on' : ''}`} onClick={() => { setSelId(TOKEN_PREFIX + t.id); setPick(null); }}>
@@ -154,7 +220,7 @@ export function ArtStudio({ map }: { map: GameMap }) {
           : <div className="hint">选一件物件</div>}
         <div className="art-note">
           {wallMode
-            ? '一段墙的预览。左右端头按像素裁切，中段横向拉伸——墙再长，端头的花纹也不会变形。'
+            ? '一段墙的预览，右边特意放了一扇窗一扇门：缺哪张素材，就在那个格子上画虚线框。端头按像素裁切，中段拉伸或平铺。'
             : token ? '脚底就是锚点：立绘底边对在脚印中心，高度按格算，朝西用侧面镜像。'
             : '左边是平面（对照），右边是假俯视，两张用同一个缩放。横向宽度两边必须一样——这就是「横向锁死脚印」。'}
         </div>
@@ -162,155 +228,172 @@ export function ArtStudio({ map }: { map: GameMap }) {
 
       <aside className="art-slots">
         {wallMode ? (
-          <WallSlots map={map} pick={pick} setPick={setPick} images={images} choose={choose} world={world} />
+          <WallSlots map={map} pick={pick} setPick={setPick} images={images} choose={choose} />
         ) : token ? (
           <TokenSlots map={map} token={token} pick={pick} setPick={setPick} images={images} choose={choose} world={world} />
-        ) : obj && (
-          <>
-            <h3 className="art-title">{obj.icon} {obj.name}</h3>
-            <div className="art-slot">
-              <div className="art-slot-head">顶视图<span className="muted">{tex ? (world.media.find((m) => m.id === tex.mediaId)?.name ?? tex.mediaId) : '未设置'}</span></div>
-              <div className="inline">
-                <button className="small" onClick={() => setPick(pick === 'top' ? null : 'top')}>选图</button>
-                {tex && <button className="danger small" onClick={() => { clearObjectTexture(map.id, obj.id); setPick(null); }}>清掉外观</button>}
-              </div>
-              {tex && (
-                <label className="art-field">铺法
-                  <select value={tex.fit ?? 'fill'} onChange={(e) => setObjectTexture(map.id, obj.id, tex.mediaId, e.target.value as TextureFit)}>
-                    <option value="fill">拉伸铺满</option>
-                    <option value="contain">保持比例</option>
-                  </select>
-                </label>
-              )}
-            </div>
-
-            <div className="art-slot">
-              <div className="art-slot-head">立面图<span className="muted">{tex?.frontMediaId ? (world.media.find((m) => m.id === tex.frontMediaId)?.name ?? tex.frontMediaId) : '未设置'}</span></div>
-              <div className="inline">
-                <button className="small" onClick={() => setPick(pick === 'front' ? null : 'front')}>选图</button>
-                {tex?.frontMediaId && <button className="danger small" onClick={() => setObjectFrontTexture(map.id, obj.id, null)}>摘掉</button>}
-              </div>
-              <div className="hint">没有立面图就还是平面。给了才立起来：顶面铺上图，正面对着镜头。</div>
-            </div>
-
-            <div className="art-slot">
-              <div className="art-slot-head">立面高（格）</div>
-              <input className="art-num" type="number" step="0.1" min="0" max="6"
-                value={obj.artHeight ?? ''} placeholder={String(Math.min(6, Math.round(obj.height * 0.75 * 10) / 10))}
-                onChange={(e) => setObjectArtHeight(map.id, obj.id, e.target.value === '' ? null : Number(e.target.value))} />
-              <div className="hint">物理高度 {obj.height}m。画出来多高由这里定，和物理高度脱钩，上限 6 格。</div>
-            </div>
-
-            <div className="art-slot">
-              <div className="art-slot-head">影子层<span className="muted">{obj.shadow ? (world.media.find((m) => m.id === obj.shadow!.mediaId)?.name ?? obj.shadow.mediaId) : '未设置（画椭圆）'}</span></div>
-              <div className="inline">
-                <button className="small" onClick={() => setPick(pick === 'shadow' ? null : 'shadow')}>选图</button>
-                {obj.shadow && <button className="danger small" onClick={() => setObjectShadow(map.id, obj.id, { mediaId: null })}>摘掉</button>}
-              </div>
-              {obj.shadow && (
-                <div className="art-triple">
-                  <label>横移<input className="art-num" type="number" step="0.01" value={obj.shadow.dx ?? 0}
-                    onChange={(e) => setObjectShadow(map.id, obj.id, { dx: Number(e.target.value) })} /></label>
-                  <label>下移<input className="art-num" type="number" step="0.01" value={obj.shadow.dy ?? 0.02}
-                    onChange={(e) => setObjectShadow(map.id, obj.id, { dy: Number(e.target.value) })} /></label>
-                  <label>高<input className="art-num" type="number" step="0.05" value={obj.shadow.h ?? 0.35}
-                    onChange={(e) => setObjectShadow(map.id, obj.id, { h: Number(e.target.value) })} /></label>
-                </div>
-              )}
-              <div className="hint">贴在脚底下的一条软影，比椭圆更贴地。没有就用引擎画的椭圆。</div>
-            </div>
-
-            {pick && pick !== 'wall' && !pick.startsWith('tok-') && (
-              <div className="art-picker">
-                <div className="art-slot-head">从媒体库选{pick === 'top' ? '顶视图' : pick === 'front' ? '立面图' : '影子层'}</div>
-                <MediaGrid images={images} slot={SLOT_OF[pick]} onPick={choose} />
-              </div>
-            )}
-          </>
+        ) : obj ? (
+          <ObjectSlots map={map} obj={obj} tex={tex} pick={pick} setPick={setPick} images={images} choose={choose} />
+        ) : (
+          <div className="hint">选一件物件</div>
         )}
       </aside>
     </div>
   );
 }
 
-function WallSlots({ map, pick, setPick, images, choose, world }: {
+const WALL_LABEL: Partial<Record<PickSlot, string>> = { wall: '墙皮', 'wall-top': '墙顶', 'wall-door': '门扇', 'wall-window': '窗' };
+
+/**
+ * 墙面面板：四张并排的素材卡替代原来的七个等权槽位。
+ * 缺哪张在卡上写着，选图面板就贴在卡片带下面——不用滚到面板最底再滚回来。
+ */
+function WallSlots({ map, pick, setPick, images, choose }: {
   map: GameMap; pick: PickSlot | null;
   setPick: (v: PickSlot | null) => void;
   images: PickImage[];
   choose: (id: string) => void;
-  world: { media: { id: string; name: string }[] };
 }) {
+  const world = useWorld();
   const skin = map.wallSkin;
+  const media = (id?: string) => (id ? world.media.find((m) => m.id === id) : undefined);
+  const filled = [skin?.mediaId, skin?.topMediaId, skin?.doorMediaId, skin?.windowMediaId].filter(Boolean).length;
+  const missing = [
+    skin?.mediaId ? null : '墙皮',
+    skin?.topMediaId ? null : '墙顶',
+    skin?.doorMediaId ? null : '门扇',
+    skin?.windowMediaId ? null : '窗',
+  ].filter(Boolean) as string[];
+  const open = (slot: PickSlot) => setPick(pick === slot ? null : slot);
+  const wallPicker = pick === 'wall' || pick === 'wall-top' || pick === 'wall-door' || pick === 'wall-window';
   return (
     <>
-      <h3 className="art-title">🧱 墙面（整张图）</h3>
-      <div className="art-slot">
-        <div className="art-slot-head">墙皮<span className="muted">{skin ? (world.media.find((m) => m.id === skin.mediaId)?.name ?? skin.mediaId) : '未设置（色块墙）'}</span></div>
-        <div className="inline">
-          <button className="small" onClick={() => setPick(pick === 'wall' ? null : 'wall')}>选图</button>
-          {skin && <button className="danger small" onClick={() => setMapWallSkin(map.id, { mediaId: null })}>摘掉墙皮</button>}
-        </div>
-        <div className="hint">一张横条素材，贴在这张图所有墙上（玻璃和门也先铺它当底，再盖门扇/窗）。</div>
+      <div className="art-head">
+        <h3 className="art-title">🧱 墙面（整张图）</h3>
+        <span className={`art-chip${missing.length ? ' warn' : ''}`}>
+          {filled} / 4 张{missing.length ? `　缺${missing.join('、')}` : '　齐了'}
+        </span>
       </div>
 
-      <div className="art-slot">
-        <div className="art-slot-head">墙顶<span className="muted">{skin?.topMediaId ? (world.media.find((m) => m.id === skin.topMediaId)?.name ?? skin.topMediaId) : '未设置（深灰）'}</span></div>
-        <div className="inline">
-          <button className="small" onClick={() => setPick(pick === 'wall-top' ? null : 'wall-top')}>选图</button>
-          {skin?.topMediaId && <button className="danger small" onClick={() => setMapWallSkin(map.id, { topMediaId: null })}>摘掉</button>}
-        </div>
-        <div className="hint">墙顶那条窄面——你看见的“墙厚”。素材横向一整条，按墙长拉伸。</div>
+      <div className="art-strip">
+        <MediaCard label="墙皮" media={media(skin?.mediaId)} selected={pick === 'wall'}
+          onPick={() => open('wall')}
+          clearTitle="摘掉整张墙皮（墙皮、墙顶、门扇、窗都回到空缺）"
+          onClear={() => { setMapWallSkin(map.id, { mediaId: null }); setPick(null); }} />
+        <MediaCard label="墙顶" media={media(skin?.topMediaId)} selected={pick === 'wall-top'}
+          onPick={() => open('wall-top')}
+          onClear={() => { setMapWallSkin(map.id, { topMediaId: null }); setPick(null); }} />
+        <MediaCard label="门扇" media={media(skin?.doorMediaId)} selected={pick === 'wall-door'}
+          onPick={() => open('wall-door')}
+          onClear={() => { setMapWallSkin(map.id, { doorMediaId: null }); setPick(null); }} />
+        <MediaCard label="窗" media={media(skin?.windowMediaId)} selected={pick === 'wall-window'}
+          onPick={() => open('wall-window')}
+          onClear={() => { setMapWallSkin(map.id, { windowMediaId: null }); setPick(null); }} />
       </div>
 
-      <div className="art-slot">
-        <div className="art-slot-head">门扇<span className="muted">{skin?.doorMediaId ? (world.media.find((m) => m.id === skin.doorMediaId)?.name ?? skin.doorMediaId) : '未设置（木色块）'}</span></div>
-        <div className="inline">
-          <button className="small" onClick={() => setPick(pick === 'wall-door' ? null : 'wall-door')}>选图</button>
-          {skin?.doorMediaId && <button className="danger small" onClick={() => setMapWallSkin(map.id, { doorMediaId: null })}>摘掉</button>}
-        </div>
-        <div className="hint">门这一格的立面：底边贴地、上方留过梁，竖向按素材比例，不拉满整段墙。</div>
-      </div>
+      <p className="art-hint">墙皮铺正面，墙顶铺墙厚；门扇盖门、窗盖玻璃。点卡片换图，右上角 × 摘掉。</p>
 
-      <div className="art-slot">
-        <div className="art-slot-head">窗<span className="muted">{skin?.windowMediaId ? (world.media.find((m) => m.id === skin.windowMediaId)?.name ?? skin.windowMediaId) : '未设置（青玻璃）'}</span></div>
-        <div className="inline">
-          <button className="small" onClick={() => setPick(pick === 'wall-window' ? null : 'wall-window')}>选图</button>
-          {skin?.windowMediaId && <button className="danger small" onClick={() => setMapWallSkin(map.id, { windowMediaId: null })}>摘掉</button>}
-        </div>
-        <div className="hint">铺在「玻璃墙」那几段上，每格一扇，窗台抬高。</div>
-      </div>
-
-      <div className="art-slot">
-        <div className="art-slot-head">端头宽（像素）</div>
-        <input className="art-num" type="number" step="1" min="0" max="512"
-          value={skin?.cap ?? 24}
-          onChange={(e) => skin && setMapWallSkin(map.id, { mediaId: skin.mediaId, cap: Number(e.target.value) })} />
-        <div className="hint">素材左右两边各多少像素是"转角细节"，这部分原样画；中间拉伸（填了下面的平铺宽就改平铺）。</div>
-      </div>
-
-      <div className="art-slot">
-        <div className="art-slot-head">平铺宽（像素）</div>
-        <input className="art-num" type="number" step="1" min="0" max="4096"
-          value={skin?.tile ?? 0}
-          onChange={(e) => skin && setMapWallSkin(map.id, { mediaId: skin.mediaId, tile: Number(e.target.value) })} />
-        <div className="hint">填 0 = 中间拉伸（老做法）。填一个像素宽 = 中间按这块宽度横向平铺、保持比例——长墙上的砖才不会被拉宽。
-          素材得能无缝接上（左右两边能拼），不然会露缝。</div>
-      </div>
-
-      <div className="art-slot">
-        <div className="art-slot-head">立面高（格）</div>
-        <input className="art-num" type="number" step="0.1" min="0.2" max="6"
-          value={skin?.height ?? 1.6}
-          onChange={(e) => skin && setMapWallSkin(map.id, { mediaId: skin.mediaId, height: Number(e.target.value) })} />
-        <div className="hint">默认 1.6 格。墙皮比这个高或矮，改这里。</div>
-      </div>
-
-      {(pick === 'wall' || pick === 'wall-top' || pick === 'wall-door' || pick === 'wall-window') && (
+      {wallPicker && pick && (
         <div className="art-picker">
-          <div className="art-slot-head">从媒体库选{pick === 'wall' ? '墙皮' : pick === 'wall-top' ? '墙顶' : pick === 'wall-door' ? '门扇' : '窗'}</div>
+          <div className="art-picker-head">给「{WALL_LABEL[pick]}」选素材</div>
+          <MediaGrid images={images} slot="wall" onPick={choose} />
+        </div>
+      )}
+
+      <details className="art-fold">
+        <summary>参数（一般不动）<span>立面高 {skin?.height ?? 1.6} · 端头 {skin?.cap ?? 24} · 平铺 {skin?.tile ?? 0}</span></summary>
+        <div className="art-fold-body">
+          <label className="art-field">立面高（格）
+            <input className="art-num" type="number" step="0.1" min="0.2" max="6" disabled={!skin}
+              value={skin?.height ?? 1.6}
+              onChange={(e) => skin && setMapWallSkin(map.id, { height: Number(e.target.value) })} />
+          </label>
+          <div className="hint">默认 1.6 格。墙皮比这个高或矮，改这里。</div>
+          <label className="art-field">端头宽（像素）
+            <input className="art-num" type="number" step="1" min="0" max="512" disabled={!skin}
+              value={skin?.cap ?? 24}
+              onChange={(e) => skin && setMapWallSkin(map.id, { cap: Number(e.target.value) })} />
+          </label>
+          <div className="hint">素材左右各多少像素是转角细节，原样画；中间拉伸，填了平铺宽就改平铺。</div>
+          <label className="art-field">平铺宽（像素）
+            <input className="art-num" type="number" step="1" min="0" max="4096" disabled={!skin}
+              value={skin?.tile ?? 0}
+              onChange={(e) => skin && setMapWallSkin(map.id, { tile: Number(e.target.value) })} />
+          </label>
+          <div className="hint">填 0 = 中间拉伸。填一个像素宽 = 中间按这块宽度平铺、保持比例——长墙上的砖才不会被拉宽。素材要能左右拼接。</div>
+        </div>
+      </details>
+    </>
+  );
+}
+
+/** 物件面板：三张卡（顶视图 / 立面图 / 影子层）+ 折叠的数值参数。 */
+function ObjectSlots({ map, obj, tex, pick, setPick, images, choose }: {
+  map: GameMap; obj: MapObject;
+  tex?: { mediaId: string; fit?: TextureFit; frontMediaId?: string };
+  pick: PickSlot | null;
+  setPick: (v: PickSlot | null) => void;
+  images: PickImage[];
+  choose: (id: string) => void;
+}) {
+  const world = useWorld();
+  const media = (id?: string) => (id ? world.media.find((m) => m.id === id) : undefined);
+  const fit = tex?.fit ?? 'fill';
+  const open = (slot: PickSlot) => setPick(pick === slot ? null : slot);
+  const picking = pick === 'top' || pick === 'front' || pick === 'shadow';
+  return (
+    <>
+      <h3 className="art-title">{obj.icon} {obj.name}</h3>
+
+      <div className="art-strip">
+        <MediaCard label="顶视图" media={media(tex?.mediaId)} selected={pick === 'top'}
+          onPick={() => open('top')}
+          clearTitle="清掉整个外观（顶视图 + 立面图）"
+          onClear={() => { clearObjectTexture(map.id, obj.id); setPick(null); }} />
+        <MediaCard label="立面图" media={media(tex?.frontMediaId)} selected={pick === 'front'}
+          onPick={() => open('front')}
+          onClear={() => { setObjectFrontTexture(map.id, obj.id, null); setPick(null); }} />
+        <MediaCard label="影子层" media={media(obj.shadow?.mediaId)} selected={pick === 'shadow'}
+          onPick={() => open('shadow')}
+          onClear={() => { setObjectShadow(map.id, obj.id, { mediaId: null }); setPick(null); }} />
+      </div>
+
+      <p className="art-hint">顶视图铺在顶面；给了立面图才立起来。影子层是脚底一条软影，没有就画椭圆。</p>
+
+      {picking && pick && (
+        <div className="art-picker">
+          <div className="art-picker-head">给「{pick === 'top' ? '顶视图' : pick === 'front' ? '立面图' : '影子层'}」选素材</div>
           <MediaGrid images={images} slot={SLOT_OF[pick]} onPick={choose} />
         </div>
       )}
+
+      <details className="art-fold">
+        <summary>参数（一般不动）<span>立面高 {obj.artHeight ?? '自动'} · 铺法 {fit === 'fill' ? '拉伸' : '保比例'}</span></summary>
+        <div className="art-fold-body">
+          <label className="art-field">立面高（格）
+            <input className="art-num" type="number" step="0.1" min="0" max="6"
+              value={obj.artHeight ?? ''} placeholder={String(Math.min(6, Math.round(obj.height * 0.75 * 10) / 10))}
+              onChange={(e) => setObjectArtHeight(map.id, obj.id, e.target.value === '' ? null : Number(e.target.value))} />
+          </label>
+          <div className="hint">物理高度 {obj.height}m；画出来多高由这里定，和物理高度脱钩，上限 6 格。</div>
+          <label className="art-field">铺法
+            <select value={fit} disabled={!tex}
+              onChange={(e) => tex && setObjectTexture(map.id, obj.id, tex.mediaId, e.target.value as TextureFit)}>
+              <option value="fill">拉伸铺满</option>
+              <option value="contain">保持比例</option>
+            </select>
+          </label>
+          {obj.shadow && (
+            <div className="art-triple">
+              <label>横移<input className="art-num" type="number" step="0.01" value={obj.shadow.dx ?? 0}
+                onChange={(e) => setObjectShadow(map.id, obj.id, { dx: Number(e.target.value) })} /></label>
+              <label>下移<input className="art-num" type="number" step="0.01" value={obj.shadow.dy ?? 0.02}
+                onChange={(e) => setObjectShadow(map.id, obj.id, { dy: Number(e.target.value) })} /></label>
+              <label>高<input className="art-num" type="number" step="0.05" value={obj.shadow.h ?? 0.35}
+                onChange={(e) => setObjectShadow(map.id, obj.id, { h: Number(e.target.value) })} /></label>
+            </div>
+          )}
+        </div>
+      </details>
     </>
   );
 }
@@ -439,20 +522,50 @@ function WallShowcase({ skin, rev }: { skin?: WallSkin; rev: number }) {
     const ctx = canvas.getContext('2d'); if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     checker(ctx, W, H);
-    const frag: ArchitectureFragment = { x: 0, y: 3, w: 6, h: 1, material: 'wall' };
-    const scale = 2.6;
+    const scale = 2.6, y = 3;
+    // 6 格：4 格墙 + 1 格窗 + 1 格门。缺哪张素材，就空出一个虚线框——
+    // 不用切回地图，才知道「这套墙还差门扇」。
+    const parts: ArchitectureFragment[] = [
+      { x: 0, y, w: 4, h: 1, material: 'wall' },
+      { x: 4, y, w: 1, h: 1, material: 'glass' },
+      { x: 5, y, w: 1, h: 1, material: 'door' },
+    ];
     ctx.save();
     ctx.translate(70, 40);
     ctx.scale(scale, scale);
-    drawWallFragment(ctx, frag, scale, 1, skin, (id) => textureImage(id));
+    for (const part of parts) drawWallFragment(ctx, part, scale, 1, skin, (id) => textureImage(id));
+    if (skin?.mediaId) {
+      const wallH = (skin.height && skin.height > 0 ? Math.min(6, skin.height) : WALL_CELLS) * CS;
+      const base = (y + 1) * CS;
+      const holes = [
+        !skin.windowMediaId ? { x: 4, label: '缺窗' } : null,
+        !skin.doorMediaId ? { x: 5, label: '缺门扇' } : null,
+      ].filter(Boolean) as Array<{ x: number; label: string }>;
+      for (const hole of holes) {
+        const x = hole.x * CS + CS * 0.08;
+        ctx.save();
+        ctx.fillStyle = 'rgba(0,0,0,.22)';
+        ctx.strokeStyle = '#c8a165';
+        ctx.lineWidth = 1 / scale;
+        ctx.setLineDash([4 / scale, 4 / scale]);
+        ctx.fillRect(x, base - wallH, CS * 0.84, wallH);
+        ctx.strokeRect(x, base - wallH, CS * 0.84, wallH);
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#d3b27c';
+        ctx.font = `${12 / scale}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText(hole.label, x + CS * 0.42, base - wallH / 2);
+        ctx.restore();
+      }
+    }
     ctx.restore();
     if (!skin) {
       ctx.fillStyle = '#8d8a82';
       ctx.font = '13px system-ui, sans-serif';
       ctx.fillText('还没有墙皮：这是现在的色块墙', 24, H - 18);
     }
-  }, [skin?.mediaId, skin?.cap, skin?.height, rev]);
-  return <div className="art-prev art-prev-wide"><div className="art-prev-label">墙立面（6 格长）</div><canvas ref={ref} /></div>;
+  }, [skin?.mediaId, skin?.cap, skin?.height, skin?.tile, skin?.doorMediaId, skin?.windowMediaId, rev]);
+  return <div className="art-prev art-prev-wide"><div className="art-prev-label">墙立面（6 格长，含门和窗）</div><canvas ref={ref} /></div>;
 }
 
 function Showcase({ obj, tex, rev }: { obj: MapObject; tex?: { mediaId: string; fit?: TextureFit; opacity?: number; frontMediaId?: string }; rev: number }) {
