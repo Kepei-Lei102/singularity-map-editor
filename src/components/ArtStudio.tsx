@@ -130,6 +130,20 @@ export function ArtStudio({ map }: { map: GameMap }) {
   const objects = map.objects.filter((o) => o.kind === 'object' && !isArchitectureObject(o));
   const [selId, setSelId] = useState<string | null>(null);
   const [pick, setPick] = useState<PickSlot | null>(null);
+  // 窄屏（≤1120）时左右两栏收成竖条，点开再展开：三栏硬挤在 1024 上，中间预览只剩三百多。
+  const [narrow, setNarrow] = useState(false);
+  const [showList, setShowList] = useState(true);
+  const [showSlots, setShowSlots] = useState(true);
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 1120px)');
+    const sync = () => {
+      setNarrow(mq.matches);
+      if (mq.matches) { setShowList(false); setShowSlots(false); }
+    };
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
   const wallMode = selId === WALL_ROW;
   const tokenId = selId?.startsWith(TOKEN_PREFIX) ? selId.slice(TOKEN_PREFIX.length) : null;
   const token = tokenId ? map.tokens.find((t) => t.id === tokenId) ?? null : null;
@@ -172,8 +186,20 @@ export function ArtStudio({ map }: { map: GameMap }) {
   };
 
   return (
-    <div className="art-studio">
-      <aside className="art-list">
+    <div className={`art-studio${narrow ? ' narrow' : ''}`}>
+      {narrow && (
+        <div className="art-tools">
+          <button className={`art-chip-btn${showList ? ' on' : ''}`} aria-expanded={showList}
+            onClick={() => setShowList((v) => !v)}>物件 {showList ? '▾' : '▸'}</button>
+          <span className="art-tools-now">
+            {wallMode ? '🧱 墙面（整张图）' : token ? `🧍 ${token.name}` : obj ? `${obj.icon} ${obj.name}` : '还没选'}
+          </span>
+          <button className={`art-chip-btn${showSlots ? ' on' : ''}`} aria-expanded={showSlots}
+            onClick={() => setShowSlots((v) => !v)}>素材 {showSlots ? '▾' : '▸'}</button>
+        </div>
+      )}
+      <div className="art-cols">
+      {(!narrow || showList) && <aside className="art-list">
         <div className="art-list-head">
           <select value={map.id} onChange={(e) => setUI({ mapId: e.target.value })} aria-label="选地图">
             {world.maps.map((m) => <option key={m.id} value={m.id}>{m.layer} · {m.name}</option>)}
@@ -211,7 +237,7 @@ export function ArtStudio({ map }: { map: GameMap }) {
           );
         })}
         {objects.length === 0 && <div className="hint">这张图还没有物件。先在「编辑」里画点东西。</div>}
-      </aside>
+      </aside>}
 
       <div className="art-center">
         {wallMode ? <WallShowcase skin={map.wallSkin} rev={texRev} />
@@ -226,7 +252,7 @@ export function ArtStudio({ map }: { map: GameMap }) {
         </div>
       </div>
 
-      <aside className="art-slots">
+      {(!narrow || showSlots) && <aside className="art-slots">
         {wallMode ? (
           <WallSlots map={map} pick={pick} setPick={setPick} images={images} choose={choose} />
         ) : token ? (
@@ -236,7 +262,8 @@ export function ArtStudio({ map }: { map: GameMap }) {
         ) : (
           <div className="hint">选一件物件</div>
         )}
-      </aside>
+      </aside>}
+      </div>
     </div>
   );
 }
@@ -414,6 +441,13 @@ function TokenSlots({ map, token, pick, setPick, images, choose }: {
   const walkDirs = ['down', 'up', 'side'] as const;
   const walkCount = walkDirs.filter((k) => art?.walk?.[k]).length;
   const picking = !!pick?.startsWith('tok-');
+  // 立绘按「高度几格」画、宽度跟图片比例走：横图（比如 256×77 的床立面）当立绘会拉成好几格宽。
+  // 不拦着，但要在卡片下面说清楚，别等它出现在地图上才发现。
+  const drawnHeight = art?.height ?? 2;
+  const wide = walkDirs
+    .map((k) => ({ k, m: media(art?.[k]) }))
+    .filter((x): x is { k: typeof walkDirs[number]; m: MediaMeta & { w: number; h: number } } => !!x.m?.w && !!x.m.h && x.m.w / x.m.h > 1.25)
+    .map((x) => ({ ...x, cells: Math.round((drawnHeight * (x.m.w / x.m.h)) * 10) / 10 }));
   return (
     <>
       <h3 className="art-title">🧍 {token.name}</h3>
@@ -431,6 +465,12 @@ function TokenSlots({ map, token, pick, setPick, images, choose }: {
       </div>
 
       <p className="art-hint">正面朝南、背面朝北；只画朝东一张，朝西自动水平镜像。没有正面就退回圆盘。</p>
+      {wide.map((w) => (
+        <p key={w.k} className="art-warn">
+          {w.k === 'down' ? '正面' : w.k === 'up' ? '背面' : '侧面'}用的是横图（{w.m.w}×{w.m.h}）：
+          按 {drawnHeight} 格高画出来约 {w.cells} 格宽。立绘一般用竖图；真要用就先把「画出来多高」调小。
+        </p>
+      ))}
 
       {picking && pick && (
         <div className="art-picker">
