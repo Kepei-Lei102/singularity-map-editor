@@ -9,12 +9,14 @@ export const relayUrl = (): string => {
   const env = import.meta.env;
   if (env?.VITE_SERVER_URL) return env.VITE_SERVER_URL;
   const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
+  // 单个 HTML 文件双击打开：没有服务器，按惯例找本机 8787。
+  if (location.protocol === 'file:' || !location.hostname) return 'ws://127.0.0.1:8787';
+  // 页面就是线上服务器发的（端口不是开发那两个，包括默认 443/80）：
+  // 转发就在同一个源上——换端口、换局域网 IP、挂到自己的域名后面都不用改配置。
   const port = location.port;
-  // 页面就是线上服务器发的（端口不是开发的两个）：转发就在同一个源上，
-  // 换了端口、换了局域网 IP 都不用改配置。
-  if (port && port !== '5178' && port !== '5179') return `${wsProto}://${location.host}`;
-  // 开发或单文件版：按惯例找本机 8787。
-  return `${wsProto}://${location.hostname || '127.0.0.1'}:8787`;
+  if (port !== '5178' && port !== '5179') return `${wsProto}://${location.host}`;
+  // 开发：vite 在 5178/5179，转发在 8787。
+  return `${wsProto}://${location.hostname}:8787`;
 };
 
 const HOST_KEY = 'ts-online-host';

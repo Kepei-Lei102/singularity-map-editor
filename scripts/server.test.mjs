@@ -298,3 +298,33 @@ test('同源放行、外来源拦下：跨机靠这条', async () => {
   await assert.rejects(open('http://evil.example'), '别的网站不能连进来');
 });
 
+test('挂在 https 反代后面：邀请链接自己变成 https://域名/p/…', async () => {
+  const server = await startServer({ port: 0, host: '127.0.0.1', allowNoOrigin: true });
+  servers.push(server);
+  // 反代（Caddy/nginx）会在握手上带 X-Forwarded-Proto: https，Host 是域名。
+  const ws = new WsSocket(`ws://127.0.0.1:${server.port}`, {
+    headers: { 'x-forwarded-proto': 'https' },
+  });
+  const inbox = [];
+  ws.on('message', (data) => inbox.push(JSON.parse(data.toString())));
+  await new Promise((resolve, reject) => { ws.on('open', resolve); ws.on('error', reject); });
+  const waitFor = async (type) => {
+    const end = Date.now() + 1000;
+    while (Date.now() < end) {
+      const hit = inbox.find((m) => m.type === type);
+      if (hit) return hit;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error(`等不到 ${type}`);
+  };
+  ws.send(JSON.stringify(envelope('room.create', 'h1')));
+  const created = await waitFor('room.created');
+  ws.send(JSON.stringify(envelope('room.invite', 'h2', { roomId: created.payload.roomId, token: created.payload.hostToken })));
+  const invited = await waitFor('room.invited');
+  const u = new URL(invited.payload.joinUrl);
+  assert.equal(u.protocol, 'https:', '反代说是 https，链接就得是 https');
+  assert.equal(u.host, `127.0.0.1:${server.port}`);
+  assert.equal(u.pathname, '/p/');
+  ws.close();
+});
+
