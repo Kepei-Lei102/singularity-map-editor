@@ -8,7 +8,7 @@ import { canEditMap, getRealWorld, getUI, getWorld, redo, setUI, toast, undo, up
 import { exportWorldJson, autoLoadFromLauncher, checkDiskTarget, deleteMapObject, exportProject, findMap, hasBackup, importAnyFile, restoreBackup, saveToDisk, startFreshWorld } from './runtime/actions';
 import { demoWorld, emptyWorld } from './core/defaults';
 import { broadcastWorld, listenAsEditor, openPlayerWindow, send } from './runtime/sync';
-import { storageOK } from './core/store';
+import { saveFailedNow, storageOK } from './core/store';
 import { MapCanvas } from './components/MapCanvas';
 import { cellName } from './core/util';
 import { Sidebar } from './components/Sidebar';
@@ -59,19 +59,40 @@ function deleteSelection() {
   setUI({ selection: null });
 }
 
+/** 入门页只在第一次打开时自动弹出；关掉以后就不烦人了。 */
+const GUIDE_SEEN = 'ts-guide-seen-v0.2';
+
 function Editor() {
   const world = useWorld();
   const ui = useUI();
   const [desk, setDesk] = useState<'dice' | 'ai' | 'skill' | null>(null);
+  const [guide, setGuide] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const left = usePanel('left', 220);
   const right = usePanel('right', 360);
   const panels = useRef({ left, right });
   panels.current = { left, right };
   const map = findMap(world, ui.mapId) ?? world.maps[0];
+  /** 关掉入门页。记住看过，下次不再自动弹（菜单里还能再打开）。 */
+  const closeGuide = (seen: boolean) => {
+    setGuide(false);
+    if (seen) { try { localStorage.setItem(GUIDE_SEEN, '1'); } catch { /* ignore */ } }
+  };
 
   useEffect(() => { if (map && map.id !== ui.mapId) setUI({ mapId: map.id }); }, [map, ui.mapId]);
   useEffect(() => { autoLoadFromLauncher(); checkDiskTarget(); }, []);
+  // 自动保存失败：横幅一直挂着，直到下一次存成功。存在内存里的东西关页就没了，所以要说清楚怎么救。
+  useEffect(() => {
+    const fail = () => setSaveFailed(true);
+    const ok = () => setSaveFailed(false);
+    window.addEventListener('ts-save-failed', fail);
+    window.addEventListener('ts-save-ok', ok);
+    setSaveFailed(saveFailedNow());
+    return () => { window.removeEventListener('ts-save-failed', fail); window.removeEventListener('ts-save-ok', ok); };
+  }, []);
+  // 第一次打开（这台浏览器没看过）就先给一页「5 步做一间房」。
+  useEffect(() => { try { if (!localStorage.getItem(GUIDE_SEEN)) setGuide(true); } catch { /* 存不了就不弹 */ } }, []);
   useEffect(() => { broadcastWorld(world); }, [world]);
   // 切地图时，自动切到关联这张图的流程图
   useEffect(() => {
@@ -171,6 +192,7 @@ function Editor() {
             <button onClick={() => confirm('导入会替换当前内容。当前内容请先用「导出成 zip」留一份。继续？') && fileRef.current?.click()}>导入 zip / JSON（工程或 Rabbithole 地图，会替换当前内容）…</button>
             <button onClick={() => startFreshWorld(emptyWorld(), '新建空白世界')}>新建空白世界</button>
             <button onClick={() => startFreshWorld(demoWorld(), '载入示例数据')}>载入示例</button>
+            <button onClick={() => setGuide(true)}>入门：5 步做一间房</button>
             {hasBackup() && <button onClick={() => confirm('换回上一次导入前的内容？（现在的内容会存成备份，可以再换回来）') && restoreBackup()}>恢复导入前的内容</button>}
             <div className="menu-ver">奇点之后 · 地图编辑器 v{__APP_VERSION__}</div>
           </div>
@@ -178,6 +200,7 @@ function Editor() {
         <input ref={fileRef} type="file" accept=".zip,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) importAnyFile(f); e.target.value = ''; }} />
       </header>
 
+      {saveFailed && <div className="storage-warn">⚠︎ 自动保存失败：这个浏览器存不下了。现在的内容只在内存里，关掉标签页就没了——立刻用「文件 → 导出成 zip」留一份。</div>}
       {!storageOK && <div className="storage-warn">这个浏览器不让本页保存数据（无痕模式或用某些浏览器直接打开本地文件时会这样）。关掉之前请用「文件 → 导出成 zip」保存。推荐用 Chrome 或 Edge 打开。</div>}
       {ui.mode === 'art' ? (
         <ArtStudio map={map} />
@@ -229,6 +252,25 @@ function Editor() {
         <div hidden={desk !== 'ai'}><SessionAI active={desk === 'ai'} /></div>
         <div hidden={desk !== 'skill'}><SkillPanel /></div>
       </aside>
+        {guide && (
+          <div className="modal-bg" onClick={() => closeGuide(true)}>
+            <div className="modal" onClick={(e) => e.stopPropagation()} style={{ width: 560, maxHeight: '82vh', overflow: 'auto' }}>
+              <div className="modal-title">5 步做一间房</div>
+              <ol className="modal-text" style={{ paddingLeft: 20, margin: '6px 0 10px' }}>
+                <li><b>选一张图。</b>左上「地图」面板点「现实 · F1 书房」；F1 / F2 是楼层。</li>
+                <li><b>铺地面。</b>左侧「地形 → 画笔」刷 floor。要贴图就「贴图 → 分组贴图」拉一个组，在检查器里上传地板图，「重复」填素材里画了几块砖（比如 4）。</li>
+                <li><b>拉墙。</b>左侧「建筑 → 薄墙」，沿房间边界拖。墙是独立物件，能单独改材质、状态、说明。</li>
+                <li><b>摆家具。</b>左侧「内容 → 物件」放下，检查器「外观」里选顶图；有立面图就再选一张立面图——假俯视里它就立起来、能挡住后面的东西。</li>
+                <li><b>试玩。</b>顶栏「▶ 试玩」另开一个玩家窗口，看雾、遮挡和视野对不对。带团模式默认开假俯视。</li>
+              </ol>
+              <p className="hint">想先看「对的例子」：把包里的 <b>示例·美术房.tsmap.zip</b> 用「文件 → 导入」载进来——一间贴好地板、墙皮和两件带立面的家具的房间。素材怎么画、怎么命名，见 docs/高清素材规范-v0.2.md。</p>
+              <div className="inline">
+                <button className="small" onClick={() => { setUI({ mode: 'edit' }); closeGuide(true); }}>开始画</button>
+                <button className="small" onClick={() => closeGuide(false)}>先随便看看</button>
+              </div>
+            </div>
+          </div>
+        )}
       {ui.privateNote && (
         <div className="modal-bg" onClick={() => setUI({ privateNote: null })}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>

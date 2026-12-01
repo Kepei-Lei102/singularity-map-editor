@@ -77,10 +77,23 @@ function emit() {
 }
 
 /** 立刻把（真正的）世界存进这个标签页的自动保存槽。 */
+/** 自动保存失败过一次：页面要一直挂着横幅，直到下一次存成功。 */
+let saveFailed = false;
+export const saveFailedNow = () => saveFailed;
+
 export function saveNow() {
   clearTimeout(saveTimer);
   if (isPlayerWindow) return;
-  if (!saveSlot('world', JSON.stringify(sandbox ? sandbox.world : world))) console.warn('自动保存失败：浏览器存储空间不够');
+  const ok = saveSlot('world', JSON.stringify(sandbox ? sandbox.world : world));
+  if (!ok) {
+    // 只在「刚失败」那一次弹提示，不然每改一下弹一次，人就不看了。
+    if (!saveFailed) toast('自动保存失败：浏览器存不下了。请马上用「文件 → 导出成 zip」留一份。');
+    saveFailed = true;
+    window.dispatchEvent(new Event('ts-save-failed'));
+  } else if (saveFailed) {
+    saveFailed = false;
+    window.dispatchEvent(new Event('ts-save-ok'));
+  }
 }
 onSessionRenewed(saveNow); // 复制标签页后换了会话标识：在新槽里存一份
 
