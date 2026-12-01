@@ -7,7 +7,7 @@ import { networkInterfaces } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
@@ -21,9 +21,15 @@ const htmlPath = resolve(process.cwd(), htmlArg);
 const skipOpen = process.argv.includes('--no-open');
 
 const exists = async (p) => access(p).then(() => true, () => false);
+// 仓库里第一次 npm run online 时还没有构建产物：顺手建一次，省得人先猜要跑什么。
 if (!await exists(htmlPath)) {
-  console.error(`找不到页面：${htmlPath}\n先跑 npm run build:single（或把 release 里的 HTML 放到这个位置）。`);
-  process.exit(1);
+  console.log('还没构建过页面，先跑一次 npm run build:single…');
+  const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  const built = spawnSync(npm, ['run', 'build:single'], { cwd: root, stdio: 'inherit' });
+  if (built.status !== 0 || !await exists(htmlPath)) {
+    console.error(`构建没成。手动跑 npm run build:single 后重试（现在找的是 ${htmlPath}）。`);
+    process.exit(1);
+  }
 }
 
 // 把 server/ 打成一个临时 Node 包再跑，省得另配一套构建。
