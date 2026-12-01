@@ -3,17 +3,55 @@ import { CS } from '../core/util';
 import { setUI, useWorld } from '../core/store';
 import { clearObjectTexture, setMapWallSkin, setObjectArtHeight, setObjectFrontTexture, setObjectShadow, setObjectTexture, setTokenArt, setTokenWalkSettings, setTokenWalkSheet } from '../runtime/actions';
 import { useBlobUrl } from '../runtime/media';
+import { fitsSlot, slotProblem, type MediaSlot } from '../runtime/mediaSlot';
 import { subscribeTexture, textureImage, textureRevision } from '../scene/texture';
 import { drawVolumeObject, drawWallFragment, isVolume, volumeGeom } from '../scene/volume';
 import { drawObject } from '../scene/render';
 import { isArchitectureObject } from '../scene/architecture';
-import type { ArchitectureFragment, GameMap, MapObject, TextureFit, Token, WallSkin } from '../core/types';
+import type { ArchitectureFragment, GameMap, MapObject, MediaMeta, TextureFit, Token, WallSkin } from '../core/types';
 
 /** 美术台：物件配外观（顶视图 + 立面图 + 立面高），整张图配墙皮。左挑、中看、右填槽。 */
 
 const WALL_ROW = '__wall__';
 const TOKEN_PREFIX = '__tok__:';
 type PickSlot = 'top' | 'front' | 'wall' | 'wall-top' | 'wall-door' | 'wall-window' | 'shadow' | 'tok-down' | 'tok-up' | 'tok-side' | 'tok-walk-down' | 'tok-walk-up' | 'tok-walk-side';
+
+/** 图片条目就是媒体库的一条（用途可能没标）。 */
+type PickImage = MediaMeta;
+
+/** 每个槽位按「用途」判断哪些图能放——和检查器、写入那层用的是同一套规则。 */
+const SLOT_OF: Record<PickSlot, MediaSlot> = {
+  top: 'top', front: 'front', shadow: 'shadow',
+  wall: 'wall', 'wall-top': 'wall', 'wall-door': 'wall', 'wall-window': 'wall',
+  'tok-down': 'token', 'tok-up': 'token', 'tok-side': 'token',
+  'tok-walk-down': 'token', 'tok-walk-up': 'token', 'tok-walk-side': 'token',
+};
+
+/**
+ * 图墙：能用的排前面，不能用的照样列出来，但置灰、写清原因。
+ * 直接把不合用的藏掉，人会以为图丢了。
+ */
+function MediaGrid({ images, slot, onPick }: { images: PickImage[]; slot: MediaSlot; onPick: (id: string) => void }) {
+  const ok = images.filter((m) => fitsSlot(m, slot));
+  const blocked = images.filter((m) => !fitsSlot(m, slot));
+  return (
+    <>
+      {images.length === 0 && <div className="hint">媒体库里还没有图片。去「媒体库」标签上传。</div>}
+      <div className="art-media-grid">
+        {ok.map((m) => (
+          <button key={m.id} className="art-media" title={`${m.name}｜${m.role ?? '没标用途'}`} onClick={() => onPick(m.id)}><Thumb id={m.id} /></button>
+        ))}
+        {blocked.map((m) => {
+          const why = slotProblem(m, slot);
+          return (
+            <button key={m.id} className="art-media off" disabled title={`${m.name}｜${why ?? '用途不合'}`}><Thumb id={m.id} /></button>
+          );
+        })}
+      </div>
+      {blocked.length > 0 && <div className="hint">{blocked.length} 张图用途不合用，已置灰（鼠标停上去看原因）。</div>}
+    </>
+  );
+}
 
 function Thumb({ id }: { id: string }) {
   const url = useBlobUrl(id);
@@ -185,12 +223,7 @@ export function ArtStudio({ map }: { map: GameMap }) {
             {pick && pick !== 'wall' && !pick.startsWith('tok-') && (
               <div className="art-picker">
                 <div className="art-slot-head">从媒体库选{pick === 'top' ? '顶视图' : pick === 'front' ? '立面图' : '影子层'}</div>
-                {images.length === 0 && <div className="hint">媒体库里还没有图片。去「媒体库」标签上传。</div>}
-                <div className="art-media-grid">
-                  {images.map((m) => (
-                    <button key={m.id} className="art-media" title={m.name} onClick={() => choose(m.id)}><Thumb id={m.id} /></button>
-                  ))}
-                </div>
+                <MediaGrid images={images} slot={SLOT_OF[pick]} onPick={choose} />
               </div>
             )}
           </>
@@ -203,7 +236,7 @@ export function ArtStudio({ map }: { map: GameMap }) {
 function WallSlots({ map, pick, setPick, images, choose, world }: {
   map: GameMap; pick: PickSlot | null;
   setPick: (v: PickSlot | null) => void;
-  images: { id: string; name: string }[];
+  images: PickImage[];
   choose: (id: string) => void;
   world: { media: { id: string; name: string }[] };
 }) {
@@ -252,7 +285,16 @@ function WallSlots({ map, pick, setPick, images, choose, world }: {
         <input className="art-num" type="number" step="1" min="0" max="512"
           value={skin?.cap ?? 24}
           onChange={(e) => skin && setMapWallSkin(map.id, { mediaId: skin.mediaId, cap: Number(e.target.value) })} />
-        <div className="hint">素材左右两边各多少像素是"转角细节"，这部分原样画；中间拉伸。</div>
+        <div className="hint">素材左右两边各多少像素是"转角细节"，这部分原样画；中间拉伸（填了下面的平铺宽就改平铺）。</div>
+      </div>
+
+      <div className="art-slot">
+        <div className="art-slot-head">平铺宽（像素）</div>
+        <input className="art-num" type="number" step="1" min="0" max="4096"
+          value={skin?.tile ?? 0}
+          onChange={(e) => skin && setMapWallSkin(map.id, { mediaId: skin.mediaId, tile: Number(e.target.value) })} />
+        <div className="hint">填 0 = 中间拉伸（老做法）。填一个像素宽 = 中间按这块宽度横向平铺、保持比例——长墙上的砖才不会被拉宽。
+          素材得能无缝接上（左右两边能拼），不然会露缝。</div>
       </div>
 
       <div className="art-slot">
@@ -266,12 +308,7 @@ function WallSlots({ map, pick, setPick, images, choose, world }: {
       {(pick === 'wall' || pick === 'wall-top' || pick === 'wall-door' || pick === 'wall-window') && (
         <div className="art-picker">
           <div className="art-slot-head">从媒体库选{pick === 'wall' ? '墙皮' : pick === 'wall-top' ? '墙顶' : pick === 'wall-door' ? '门扇' : '窗'}</div>
-          {images.length === 0 && <div className="hint">媒体库里还没有图片。去「媒体库」标签上传。</div>}
-          <div className="art-media-grid">
-            {images.map((m) => (
-              <button key={m.id} className="art-media" title={m.name} onClick={() => choose(m.id)}><Thumb id={m.id} /></button>
-            ))}
-          </div>
+          <MediaGrid images={images} slot={SLOT_OF[pick]} onPick={choose} />
         </div>
       )}
     </>
@@ -281,7 +318,7 @@ function WallSlots({ map, pick, setPick, images, choose, world }: {
 function TokenSlots({ map, token, pick, setPick, images, choose, world }: {
   map: GameMap; token: Token; pick: PickSlot | null;
   setPick: (v: PickSlot | null) => void;
-  images: { id: string; name: string }[];
+  images: PickImage[];
   choose: (id: string) => void;
   world: { media: { id: string; name: string }[] };
 }) {

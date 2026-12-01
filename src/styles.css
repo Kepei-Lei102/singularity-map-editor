@@ -530,6 +530,7 @@ label.check.off { opacity: 0.45; }
 .art-media-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .art-media { height: 64px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: #101116; overflow: hidden; cursor: pointer; }
 .art-media img, .art-thumb { width: 100%; height: 100%; object-fit: cover; display: block; }
+.art-media.off { opacity: .3; cursor: not-allowed; filter: grayscale(1); }
 .art-thumb-empty { display: block; width: 100%; height: 100%; background: #22242c; }
 
 /* 复盘：只读 */

@@ -362,8 +362,19 @@ export function drawWallFragment(
     const len = Math.max(1, r.h * CS * TOP_DEPTH);
     ctx.save();
     ctx.globalAlpha *= alpha;
-    ctx.fillStyle = r.material === 'glass' ? '#9fe4f5' : r.material === 'door' ? '#a37c4c' : '#565b50';
-    ctx.fillRect(x0, y0, capW, len);
+    const topImg = skin?.topMediaId && imageOf ? imageOf(skin.topMediaId) : null;
+    if (topImg) {
+      // 墙顶素材本来是横条；这条带子是竖着走的。转 90° 再铺，纹理顺着墙长，
+      // 不会被挤成一条糊——和东西向墙顶用的是同一张图，材质才接得上。
+      ctx.save();
+      ctx.translate(x0, y0);
+      ctx.rotate(Math.PI / 2);
+      ctx.drawImage(topImg, 0, -capW, len, capW);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = r.material === 'glass' ? '#9fe4f5' : r.material === 'door' ? '#a37c4c' : '#565b50';
+      ctx.fillRect(x0, y0, capW, len);
+    }
     const edge = Math.max(0.8, capW * 0.16);
     ctx.fillStyle = 'rgba(0,0,0,0.38)';
     ctx.fillRect(x0, y0, edge, len);
@@ -420,12 +431,23 @@ export function drawWallFragment(
     ctx.beginPath();
     ctx.rect(L, wallTop, w, wallH);
     ctx.clip();
+    const midL = useCaps ? L + capW : L;
+    const midW = useCaps ? Math.max(0, w - capW * 2) : w;
+    const tileSrc = Math.max(0, Math.min(Math.round(skin?.tile ?? 0), midSrc));
+    const step = tileSrc * (wallH / size.h);
+    if (tileSrc > 0 && step >= 1) {
+      // 平铺：一块一块铺过去。最后一块铺出头的部分由外层 clip 切掉，不会溢到墙外。
+      for (let x = midL; x < midL + midW - 0.01; x += step) {
+        ctx.drawImage(wallImg, capSrc, 0, tileSrc, size.h, x, wallTop, step, wallH);
+      }
+    } else if (useCaps) {
+      ctx.drawImage(wallImg, capSrc, 0, midSrc, size.h, midL, wallTop, midW, wallH);
+    } else {
+      ctx.drawImage(wallImg, capSrc, 0, midSrc, size.h, L, wallTop, w, wallH);
+    }
     if (useCaps) {
       ctx.drawImage(wallImg, 0, 0, capSrc, size.h, L, wallTop, capW, wallH);
       ctx.drawImage(wallImg, size.w - capSrc, 0, capSrc, size.h, R - capW, wallTop, capW, wallH);
-      ctx.drawImage(wallImg, capSrc, 0, midSrc, size.h, L + capW, wallTop, Math.max(0, w - capW * 2), wallH);
-    } else {
-      ctx.drawImage(wallImg, capSrc, 0, midSrc, size.h, L, wallTop, w, wallH);
     }
     ctx.restore();
   } else {

@@ -128,3 +128,29 @@ test('非图片不解尺寸，直接给空', async () => {
   const dims = await api.imageDims(new Blob(['x'], { type: 'audio/mpeg' }));
   assert.deepEqual(dims, {});
 });
+
+test('挑图分组：能用的和不能用的分开，但一张都不丢', () => {
+  const items = [
+    { id: 'a', name: '床-顶视', role: 'top' },
+    { id: 'b', name: '墙皮-灰绿漆', role: 'wall' },
+    { id: 'c', name: '阿元-走图正面', role: 'token' },
+    { id: 'd', name: '没标用途', role: undefined },
+  ];
+  const wall = api.splitPickable(items, 'wall');
+  assert.deepEqual(wall.ok.map((m) => m.id).sort(), ['b', 'd'], '墙皮只收墙件/没标的');
+  assert.deepEqual(wall.blocked.map((m) => m.id).sort(), ['a', 'c']);
+  const top = api.splitPickable(items, 'top');
+  assert.deepEqual(top.ok.map((m) => m.id).sort(), ['a', 'd']);
+  assert.equal(wall.ok.length + wall.blocked.length, items.length, '不许把图藏掉');
+});
+
+test('墙皮平铺宽：填了会存下来，填 0 就回到拉伸', () => {
+  const w = api.emptyWorld();
+  w.media = [img('m-wall', '墙皮-灰绿漆', 'wall')];
+  api.replaceWorld(w);
+  const mapId = api.getWorld().maps[0].id;
+  api.setMapWallSkin(mapId, { mediaId: 'm-wall', tile: 128 });
+  assert.equal(api.getWorld().maps[0].wallSkin?.tile, 128);
+  api.setMapWallSkin(mapId, { mediaId: 'm-wall', tile: 0 });
+  assert.equal(api.getWorld().maps[0].wallSkin?.tile, undefined, '0 = 拉伸，不写进工程');
+});

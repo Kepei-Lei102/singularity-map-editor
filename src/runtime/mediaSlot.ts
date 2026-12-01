@@ -44,6 +44,16 @@ const ACCEPT: Record<MediaSlot, MediaRole[]> = {
 };
 
 /** 这张图能不能塞进这个位置。没标用途的一律放行，免得老工程全被卡住。 */
+/**
+ * 把媒体库按「能不能放进这个位置」分成两组。选图的下拉和美术台的图墙都用它——
+ * 能用的排前面，不能用的照样列出来（置灰 + 写明原因），不然人以为图丢了。
+ */
+export function splitPickable<T extends Pick<MediaMeta, 'role'>>(items: readonly T[], slot: MediaSlot): { ok: T[]; blocked: T[] } {
+  const ok: T[] = [], blocked: T[] = [];
+  for (const item of items) (fitsSlot(item, slot) ? ok : blocked).push(item);
+  return { ok, blocked };
+}
+
 export function fitsSlot(media: Pick<MediaMeta, 'role'> | undefined, slot: MediaSlot): boolean {
   const role = media?.role;
   return !role || ACCEPT[slot].includes(role);

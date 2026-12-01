@@ -110,19 +110,32 @@ test('setCellGroupTile 可以清回拉伸', () => {
   assert.equal(api.getWorld().maps[0].groups.at(-1).texture.tile, undefined);
 });
 
-test('南北走向的墙按墙顶带画，不把墙皮挤成一条黑杠', () => {
-  const wall = img(256, 96);
+test('南北走向的墙：正面墙皮不挤进去，墙顶素材转 90° 顺着墙长铺', () => {
+  const face = img(256, 96), top = img(512, 128);
   const { ctx, calls } = recorder();
   const frag = { x: 3, y: 3, w: 0.1333, h: 6, material: 'wall' };
-  api.drawWallFragment(ctx, frag, 1, 1, { mediaId: 'wall', topMediaId: 'top', height: 3.2 },
-    (id) => (id === 'top' || id === 'wall' ? wall : null), 1);
-  assert.equal(calls.filter((c) => c.op === 'drawImage').length, 0, '墙皮不该被压进 4px 的竖条');
+  api.drawWallFragment(ctx, frag, 1, 1, { mediaId: 'face', topMediaId: 'top', height: 3.2 },
+    (id) => (id === 'top' ? top : id === 'face' ? face : null), 1);
+  assert.equal(calls.filter((c) => c.op === 'drawImage' && c.img === face).length, 0, '正面墙皮不该被压进 4px 的竖条');
+  const topDrawn = calls.filter((c) => c.op === 'drawImage' && c.img === top);
+  assert.equal(topDrawn.length, 1, '墙顶素材要铺上这条带子');
+  const dw = topDrawn[0].rect[2], dh = topDrawn[0].rect[3];
+  assert.ok(Math.abs(dw - 6 * 32) < 1e-6, '带子长度跑满整段');
+  assert.ok(Math.abs(dh - Math.max(0.1333 * 32, 32 * 0.2)) < 1e-6, '宽度就是墙厚（转 90° 后横竖互换）');
   const rects = calls.filter((c) => c.op === 'fillRect').map((c) => c.rect);
-  const cap = rects.find((r) => r[2] >= 32 * 0.2 - 1e-6 && Math.abs(r[3] - 6 * 32) < 1e-6);
-  assert.ok(cap, '墙顶带要够宽、跑满整段');
   const shadow = rects.find((r) => Math.abs(r[2] - 32 * 0.7) < 1e-6);
   assert.ok(shadow, '往房间里要铺一道软影');
-  assert.ok(shadow[0] >= cap[0] + cap[2] - 1e-6, '软影铺在房间内侧，不是压在墙外');
+  assert.ok(shadow[0] >= frag.x * 32, '软影铺在房间内侧，不是压在墙外');
+});
+
+test('南北向墙没有墙顶素材时才用色块顶上', () => {
+  const { ctx, calls } = recorder();
+  const frag = { x: 3, y: 3, w: 0.1333, h: 6, material: 'glass' };
+  api.drawWallFragment(ctx, frag, 1, 1, { mediaId: 'face', height: 3.2 }, () => img(256, 96), 1);
+  assert.equal(calls.filter((c) => c.op === 'drawImage').length, 0);
+  const cap = calls.filter((c) => c.op === 'fillRect').map((c) => c.rect)
+    .find((r) => r[2] >= 32 * 0.2 - 1e-6 && Math.abs(r[3] - 6 * 32) < 1e-6);
+  assert.ok(cap, '墙顶带要够宽、跑满整段');
 });
 
 test('南北墙的软影换边：西边的墙影子往右铺，东边的往左铺', () => {
@@ -193,3 +206,39 @@ test('走图条的列数与帧率按素材设置来，坏值有下限', () => {
   assert.equal(f.cols, 1, 'cols 至少 1');
   assert.equal(f.col, 0);
 });
+
+test('南北向墙铺墙顶素材：转过去铺那条带，而不是一片灰', () => {
+  const top = img(512, 128), wall = img(256, 96);
+  const { ctx, calls } = recorder();
+  const frag = { x: 0, y: 0, w: 1 / 3, h: 8, material: 'wall' };
+  api.drawWallFragment(ctx, frag, 1, 1, { mediaId: 'wall', topMediaId: 'top', height: 3.2 },
+    (id) => (id === 'top' ? top : id === 'wall' ? wall : null), 1);
+  const drawn = calls.filter((c) => c.op === 'drawImage' && c.img === top);
+  assert.equal(drawn.length, 1, '南北向墙也要铺墙顶素材');
+  const dw = drawn[0].rect[2], dh = drawn[0].rect[3];
+  assert.ok(dw > dh, '带子顺着墙长铺：长度应远大于宽度');
+});
+
+test('平铺宽填了就一块块铺，长墙上砖不会被拉宽', () => {
+  const wall = img(256, 96);
+  const { ctx, calls } = recorder();
+  const frag = { x: 0, y: 0, w: 8, h: 1, material: 'wall' };
+  api.drawWallFragment(ctx, frag, 1, 1, { mediaId: 'wall', cap: 0, height: 3.2, tile: 64 },
+    (id) => (id === 'wall' ? wall : null));
+  const drawn = calls.filter((c) => c.op === 'drawImage' && c.img === wall);
+  assert.ok(drawn.length > 1, `长墙应该铺好几块，实际 ${drawn.length} 块`);
+  const step = 64 * ((3.2 * 32) / 96);
+  for (const c of drawn) assert.ok(Math.abs(c.rect[6] - step) < 0.01, `每块宽度应是 ${step.toFixed(1)}，不能拉宽`);
+});
+
+test('平铺宽填 0：还是整段拉伸（老工程不变）', () => {
+  const wall = img(256, 96);
+  const { ctx, calls } = recorder();
+  const frag = { x: 0, y: 0, w: 8, h: 1, material: 'wall' };
+  api.drawWallFragment(ctx, frag, 1, 1, { mediaId: 'wall', cap: 0, height: 3.2, tile: 0 },
+    (id) => (id === 'wall' ? wall : null));
+  const drawn = calls.filter((c) => c.op === 'drawImage' && c.img === wall);
+  assert.equal(drawn.length, 1);
+  assert.ok(Math.abs(drawn[0].rect[6] - 8 * 32) < 0.01, '整段一张，铺满墙长');
+});
+

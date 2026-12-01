@@ -1728,7 +1728,7 @@ export function setTokenArt(mapId: string, tokenId: string, patch: Partial<{ dow
 }
 
 /** 整张图共用一张墙皮。传 null 摘掉（回到色块墙）。 */
-export function setMapWallSkin(mapId: string, skin: { mediaId?: string | null; topMediaId?: string | null; doorMediaId?: string | null; windowMediaId?: string | null; cap?: number; height?: number }) {
+export function setMapWallSkin(mapId: string, skin: { mediaId?: string | null; topMediaId?: string | null; doorMediaId?: string | null; windowMediaId?: string | null; cap?: number; height?: number; tile?: number }) {
   update((d) => {
     const m = findMap(d, mapId); if (!m) return;
     // 正面摘掉＝整张墙皮没了；只改墙顶时不删。
@@ -1746,6 +1746,9 @@ export function setMapWallSkin(mapId: string, skin: { mediaId?: string | null; t
       cap: Math.max(0, Math.min(512, Math.round(skin.cap ?? prev?.cap ?? 24))),
       height: Math.max(0.2, Math.min(6, Math.round((skin.height ?? prev?.height ?? 1.6) * 100) / 100)),
     };
+    // 平铺宽 0 = 拉伸（老工程都这样），所以只在 > 0 时写进去。
+    const tile = Math.round(skin.tile ?? prev?.tile ?? 0);
+    if (tile > 0) next!.tile = Math.min(4096, tile);
     const top = skin.topMediaId === null ? undefined : (skin.topMediaId ?? prev?.topMediaId);
     if (top) next!.topMediaId = top;
     const door = skin.doorMediaId === null ? undefined : (skin.doorMediaId ?? prev?.doorMediaId);
