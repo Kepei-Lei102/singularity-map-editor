@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useWorld } from '../core/store';
-import { closeOnlineHostRoom, createOnlineHostRoom, inviteOnlinePlayer, onOnlineHostClosed, onlineHostInfo } from '../runtime/onlineRoom';
+import { closeOnlineHostRoom, createOnlineHostRoom, inviteOnlinePlayer, onOnlineHostClosed, onOnlinePeers, onlineHostInfo } from '../runtime/onlineRoom';
 
 /**
  * 线上房间入口：主持端开房、给每个角色发一次性邀请链接。
@@ -12,6 +12,20 @@ export function OnlinePanel() {
   const [link, setLink] = useState<{ pcId: string; name: string; url: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [peers, setPeers] = useState(0);
+
+  useEffect(() => onOnlinePeers(setPeers), []);
+
+  // 房间开着的时候刷新，会把所有玩家踢下线。拦住这一下，让人先关房。
+  useEffect(() => {
+    if (!roomId) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '线上房间还开着，刷新会让玩家掉线。要刷新先把房间关掉。';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [roomId]);
 
   useEffect(() => onOnlineHostClosed((reason) => {
     setRoomId(null); setLink(null); setErr(`房间已关闭：${reason}`);
@@ -45,10 +59,13 @@ export function OnlinePanel() {
     <div className="menu-body">
       {!roomId ? <>
         <button disabled={busy} onClick={open}>{busy ? '正在建房…' : '开一个线上房间'}</button>
-        <div className="menu-ver">需要先运行 <code>npm run server</code>；本地的「打开玩家窗口」不受影响。</div>
+        <div className="menu-ver">先启动「线上带团」（发布包里双击 <code>启动线上带团</code>，仓库里 <code>npm run online</code>），
+          再用这台机器的局域网地址打开本页。本地的「打开玩家窗口」不受影响。</div>
       </> : <>
-        <div className="menu-ver">房间号：<b>{roomId}</b></div>
-        <div className="menu-ver">给每个角色发一张一次性邀请；玩家打开链接就进这个房间。</div>
+        <div className="menu-ver">房间号：<b>{roomId}</b>　已连接 <b>{peers}</b> 人</div>
+        <div className="menu-ver">给每个角色发一张一次性邀请；玩家打开链接就进这个房间。
+          链接里是这台机器的局域网地址——玩家要在同一个网络里（或用你的内网地址）才打得开。
+          主持人刷新页面会关掉房间，先关房再刷新。</div>
         {(world.party.length ? world.party : []).map((p) => <button key={p.id} disabled={busy} onClick={() => invite(p.id, p.name)}>
           生成 {p.name} 的邀请链接
         </button>)}

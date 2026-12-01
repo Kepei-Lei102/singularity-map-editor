@@ -7,7 +7,14 @@ import { registerOnlinePlayer, resetPlayerBindings, setTransport, unregisterOnli
 
 export const relayUrl = (): string => {
   const env = import.meta.env;
-  return env?.VITE_SERVER_URL || `ws://${location.hostname}:8787`;
+  if (env?.VITE_SERVER_URL) return env.VITE_SERVER_URL;
+  const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const port = location.port;
+  // 页面就是线上服务器发的（端口不是开发的两个）：转发就在同一个源上，
+  // 换了端口、换了局域网 IP 都不用改配置。
+  if (port && port !== '5178' && port !== '5179') return `${wsProto}://${location.host}`;
+  // 开发或单文件版：按惯例找本机 8787。
+  return `${wsProto}://${location.hostname || '127.0.0.1'}:8787`;
 };
 
 const HOST_KEY = 'ts-online-host';
@@ -28,6 +35,18 @@ interface PlayerState {
 
 let host: HostState | null = null;
 let player: PlayerState | null = null;
+/** 房间里现在有几个玩家（按 binding 记，重连带进来不会重复计数）。 */
+const peers = new Set<string>();
+let peerCount = 0;
+const peerHandlers = new Set<(n: number) => void>();
+const setPeers = (n: number) => { peerCount = n; for (const fn of [...peerHandlers]) fn(n); };
+export const onlinePeerCount = () => peerCount;
+/** 连线人数变化时回调一次；返回取消订阅。 */
+export function onOnlinePeers(fn: (n: number) => void): () => void {
+  peerHandlers.add(fn);
+  fn(peerCount);
+  return () => { peerHandlers.delete(fn); };
+}
 const playerClosedHandlers = new Set<(reason: string) => void>();
 const hostClosedHandlers = new Set<(reason: string) => void>();
 
@@ -76,14 +95,22 @@ export async function createOnlineHostRoom(url = relayUrl()): Promise<{ roomId: 
     const transport = createWsTransport({
       role: 'host', socket, roomId, token: hostToken,
       onPeerJoined: (binding, inviteId) => {
+        peers.add(binding);
+        setPeers(peers.size);
         const pcId = invites.get(inviteId);
         if (pcId) registerOnlinePlayer(binding, pcId);
       },
-      onPeerLeft: (binding) => unregisterOnlinePlayer(binding),
+      onPeerLeft: (binding) => {
+        peers.delete(binding);
+        setPeers(peers.size);
+        unregisterOnlinePlayer(binding);
+      },
       onClosed: (reason) => {
         // 主持端自己关房时 host 已经置空；只有意外掉线/过期才走这里。
         if (!host || host.socket !== socket) return;
         host = null;
+        peers.clear();
+        setPeers(0);
         clear(HOST_KEY);
         resetPlayerBindings();
         useLocalTransport();
@@ -92,6 +119,8 @@ export async function createOnlineHostRoom(url = relayUrl()): Promise<{ roomId: 
     });
     // 本地窗口的旧 binding 在线上没有意义；先清，再切。
     resetPlayerBindings();
+    peers.clear();
+    setPeers(0);
     setTransport(transport);
     host = { socket, roomId, hostToken, invites };
     write(HOST_KEY, { roomId, hostToken });
@@ -118,6 +147,8 @@ export async function closeOnlineHostRoom(): Promise<void> {
   if (!host) return;
   const current = host;
   host = null;
+  peers.clear();
+  setPeers(0);
   clear(HOST_KEY);
   try { await current.socket.request('room.close', { roomId: current.roomId, token: current.hostToken }); } catch { /* already closed */ }
   current.socket.close();

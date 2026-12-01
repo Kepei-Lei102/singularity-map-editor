@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { test, after } from 'node:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { build } from 'esbuild';
+import { WebSocket as WsSocket } from 'ws';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const temp = await mkdtemp(join(tmpdir(), 'ts-server-'));
@@ -248,3 +249,52 @@ test('过期房间：sweep 清房间表并通知两端', async () => {
   }));
   assert.equal((await host.next('error')).payload.code, 'relay-failed');
 });
+
+test('服务器顺手把页面发了：/ 和 /p/ 是同一份 HTML，别的一律 404', async () => {
+  const html = join(temp, 'app.html');
+  await writeFile(html, '<!doctype html><title>线上带团</title><div id="root"></div>');
+  const server = await startServer({ port: 0, host: '127.0.0.1', appHtmlPath: html, allowNoOrigin: true });
+  servers.push(server);
+  const base = `http://127.0.0.1:${server.port}`;
+  for (const path of ['/', '/p/', '/p']) {
+    const res = await fetch(base + path);
+    assert.equal(res.status, 200, `${path} 应该发页面`);
+    assert.match(await res.text(), /id="root"/);
+  }
+  assert.equal((await fetch(base + '/nope')).status, 404);
+  assert.equal((await fetch(base + '/health')).status, 200);
+});
+
+test('邀请链接按 Host 拼：不是 localhost，而是玩家此刻访问的那台机器', async () => {
+  // 不填 playerOrigin：以前默认写死 localhost:5179，跨机时玩家打不开。
+  const server = await startServer({ port: 0, host: '127.0.0.1', allowNoOrigin: true });
+  servers.push(server);
+  const host = await connect(`ws://127.0.0.1:${server.port}`);
+  host.send(envelope('room.create', 'h1'));
+  const created = await host.next('room.created');
+  host.send(envelope('room.invite', 'h2', { roomId: created.payload.roomId, token: created.payload.hostToken }));
+  const invited = await host.next('room.invited');
+  const u = new URL(invited.payload.joinUrl);
+  assert.equal(u.host, `127.0.0.1:${server.port}`, 'Host 是 127.0.0.1:端口，链接就得是这个');
+  assert.equal(u.pathname, '/p/', '玩家页在服务器上的 /p/');
+  assert.equal(u.searchParams.get('view'), 'player');
+  assert.ok(u.searchParams.get('invite'), '邀请必须带一次性凭据');
+});
+
+test('同源放行、外来源拦下：跨机靠这条', async () => {
+  const server = await startServer({
+    port: 0, host: '127.0.0.1', allowNoOrigin: false, allowedOrigins: ['http://example.invalid'],
+  });
+  servers.push(server);
+  const url = `ws://127.0.0.1:${server.port}`;
+  const open = (origin) => new Promise((resolve, reject) => {
+    const ws = new WsSocket(url, { origin });
+    ws.on('open', () => resolve(ws));
+    ws.on('error', (e) => reject(e));
+  });
+  // 页面就是这台服务器发的：浏览器报的 Origin 就等于 Host，必须放行。
+  const same = await open(`http://127.0.0.1:${server.port}`);
+  same.close();
+  await assert.rejects(open('http://evil.example'), '别的网站不能连进来');
+});
+

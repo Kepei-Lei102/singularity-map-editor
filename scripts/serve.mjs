@@ -18,6 +18,9 @@ const server = await startServer({
   port: Number(process.env.PORT ?? 8787),
   host: process.env.HOST ?? '0.0.0.0',
   playerOrigin: process.env.PLAYER_ORIGIN,
+  publicPath: process.env.PUBLIC_PATH,
+  appHtmlPath: process.env.APP_HTML,
+  assetsDir: process.env.ASSETS_DIR,
   allowedOrigins: process.env.ALLOWED_ORIGINS?.split(',').map((s) => s.trim()).filter(Boolean),
 });
 console.log(`ts map relay: ws://localhost:${server.port}  health http://localhost:${server.port}/health`);

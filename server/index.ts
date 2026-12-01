@@ -2,6 +2,8 @@
 // 不解析 payload 里的 world，不算规则，不落盘。
 import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
+import { readFileSync, existsSync, statSync } from 'node:fs';
+import { extname, resolve, sep } from 'node:path';
 import { WebSocketServer, WebSocket as WsSocket } from 'ws';
 import {
   PROTOCOL_VERSION, clientCanSend, isEnvelope, relayShapeOk,
@@ -12,7 +14,14 @@ import { RoomService } from './rooms';
 export interface ServerOptions {
   port?: number;
   host?: string;
+  /** 玩家页地址（写死的部署地址）。不填就按请求的 Host 自动拼——跨机用它。 */
   playerOrigin?: string;
+  /** 玩家页在服务器上的路径，默认 /p/。 */
+  publicPath?: string;
+  /** 单文件 HTML 的绝对路径：/ 和 publicPath 都发它（同一份文件，靠 ?view=player 分角色）。 */
+  appHtmlPath?: string;
+  /** 有单独的玩家构建（dist-player）时，从这里发静态文件。 */
+  assetsDir?: string;
   allowedOrigins?: string[];
   now?: () => number;
   roomTtlMs?: number;
@@ -40,6 +49,9 @@ interface Conn {
   roomId?: string;
   token?: string;
   binding?: string;
+  /** 握手时的 Host 头：邀请链接按它拼，跨机才能给出局域网地址而不是 localhost。 */
+  httpHost?: string;
+  proto?: string;
   /** 被同 binding 的新连接替换掉：旧连接关掉时不再发 peer.left。 */
   replaced?: boolean;
   createdAt: number;
@@ -73,7 +85,9 @@ const errorPayload = (code: string, message: string): ErrorPayload => ({ code, m
 export function createServer(options: ServerOptions = {}): StartedServer {
   const rooms = new RoomService({ now: options.now, ttlMs: options.roomTtlMs });
   const roomConns = new Map<string, RoomConns>();
-  const playerOrigin = options.playerOrigin ?? process.env.PLAYER_ORIGIN ?? 'http://localhost:5179';
+  // 不填 playerOrigin 就不写死地址：邀请链接按握手时的 Host 拼，玩家在别的电脑上也能打开。
+  const playerOrigin = options.playerOrigin ?? process.env.PLAYER_ORIGIN ?? null;
+  const publicPath = options.publicPath ?? '/p/';
   const envOrigins = process.env.ALLOWED_ORIGINS?.split(',').map((s) => s.trim()).filter(Boolean) ?? [];
   const allowedOrigins = options.allowedOrigins ?? (envOrigins.length ? envOrigins : DEFAULT_ORIGINS);
   const allowNoOrigin = options.allowNoOrigin ?? (process.env.ALLOW_NO_ORIGIN === '1' || process.env.NODE_ENV !== 'production');
@@ -82,11 +96,52 @@ export function createServer(options: ServerOptions = {}): StartedServer {
   const maxConnections = options.maxConnections ?? Number(process.env.MAX_CONNECTIONS ?? 2000);
   const sweepIntervalMs = options.sweepIntervalMs ?? 60_000;
 
+  // 页面在启动时读进内存：单文件 HTML 就是全部前端，没有构建期依赖。
+  const appHtml = options.appHtmlPath && existsSync(options.appHtmlPath)
+    ? readFileSync(options.appHtmlPath)
+    : null;
+  const assetsDir = options.assetsDir ? resolve(options.assetsDir) : null;
+  const MIME: Record<string, string> = {
+    '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+    '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.ico': 'image/x-icon',
+  };
+  const sendFile = (res: import('node:http').ServerResponse, file: string) => {
+    try {
+      const body = readFileSync(file);
+      res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' });
+      res.end(body);
+    } catch { res.writeHead(404); res.end(); }
+  };
+  const sendHtml = (res: import('node:http').ServerResponse) => {
+    if (!appHtml) { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(appHtml);
+  };
+
   const http = createHttpServer((req, res) => {
-    if (req.url === '/health') {
+    const url = new URL(req.url ?? '/', 'http://placeholder');
+    // 路径要解码：中文文件名（示例工程、媒体）都是百分号编码过来的。
+    let path: string;
+    try { path = decodeURIComponent(url.pathname); } catch { res.writeHead(400); res.end(); return; }
+    if (path === '/health') {
       res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
       res.end('ok');
       return;
+    }
+    if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); res.end(); return; }
+    // 主持人页和玩家页是同一份文件：玩家页靠 ?view=player 分角色。
+    if (path === '/' || path === publicPath || path === publicPath.replace(/\/$/, '')) { sendHtml(res); return; }
+    if (assetsDir) {
+      const rel = path.replace(/^\/+/, '');
+      const file = resolve(assetsDir, rel || 'index.html');
+      if ((file === assetsDir || file.startsWith(assetsDir + sep)) && existsSync(file) && statSync(file).isFile()) {
+        sendFile(res, file);
+        return;
+      }
+      // 玩家构建的深链接（单页应用）回落到它的 index.html。
+      if (!rel.includes('.')) { const index = resolve(assetsDir, 'index.html'); if (existsSync(index)) { sendFile(res, index); return; } }
     }
     res.writeHead(404);
     res.end();
@@ -99,6 +154,10 @@ export function createServer(options: ServerOptions = {}): StartedServer {
       const origin = info.origin;
       // 非浏览器客户端没有 Origin：开发/测试放行，生产必须显式给 ALLOWED_ORIGINS 或 allowNoOrigin。
       if (!origin) return done(allowNoOrigin);
+      // 页面也是这台服务器发的：源的主机名跟握手 Host 一样就放行。
+      // 跨机时 Host 是局域网地址（192.168.x.x:8787），玩家浏览器报的 Origin 也是它。
+      const host = info.req.headers.host;
+      try { if (host && new URL(origin).host === host) return done(true); } catch { /* 不合法就当配置检查 */ }
       done(allowedOrigins.includes(origin));
     },
   });
@@ -221,7 +280,13 @@ export function createServer(options: ServerOptions = {}): StartedServer {
       if (!rooms.issueInvite(conn.roomId!, conn.token!, id, secret)) {
         return sendError(conn, requestId, 'invite-failed', '邀请发不出去');
       }
-      const joinUrl = `${playerOrigin.replace(/\/$/, '')}/?view=player&room=${encodeURIComponent(conn.roomId!)}&invite=${encodeURIComponent(secret)}`;
+      // 写死了玩家页地址就照它拼（单独部署）；没写死就用玩家此刻访问的这台机器，
+      // 跨机时那就是它的局域网 IP，而不是 localhost。
+      const base = playerOrigin
+        ? playerOrigin.replace(/\/$/, '')
+        : (conn.httpHost ? `${conn.proto ?? 'http'}://${conn.httpHost}` : 'http://localhost:8787');
+      const path = playerOrigin ? '' : publicPath;
+      const joinUrl = `${base}${path}?view=player&room=${encodeURIComponent(conn.roomId!)}&invite=${encodeURIComponent(secret)}`;
       send(conn, envelope('room.invited', requestId, {
         roomId: conn.roomId, payload: { inviteId: id, inviteToken: secret, joinUrl },
       }));
@@ -267,9 +332,13 @@ export function createServer(options: ServerOptions = {}): StartedServer {
     sendError(conn, requestId, 'bad-request', '未知消息');
   };
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
     if (conns.size >= maxConnections) { try { ws.close(1013, 'server busy'); } catch { /* closed */ } return; }
-    const conn: Conn = { ws, createdAt: Date.now(), windowStart: Date.now(), windowCount: 0 };
+    const conn: Conn = {
+      ws, createdAt: Date.now(), windowStart: Date.now(), windowCount: 0,
+      httpHost: req.headers.host,
+      proto: (req.headers['x-forwarded-proto'] as string | undefined) ?? ((req.socket as unknown as { encrypted?: boolean }).encrypted ? 'https' : 'http'),
+    };
     conns.add(conn);
     ws.on('message', (data) => {
       try { handle(conn, JSON.parse(data.toString())); } catch { sendError(conn, '0', 'bad-json', '不是 JSON'); }
