@@ -19,10 +19,12 @@ import type { CellGroup, Flow, GameMap, LogEntry, MapObject, MediaAttach, MediaM
 import { newObject } from '../core/defaults';
 import { NODE_H, NODE_W } from '../rules/flow';
 export { NODE_H, NODE_W, reachable } from '../rules/flow';
+export { normalizeCategory } from '../core/util';
 import { CONN_LABEL, TIERS } from '../core/types';
 import { TIER_LABEL } from '../core/types';
-import { download, uid } from '../core/util';
+import { download, normalizeCategory, uid } from '../core/util';
 import { contentKey, delBlob, getRaw, listStored, mediaChanged, putBlobs, storageKey } from './media';
+import { appendToGlobal, getPrefabCatalog, replaceGlobalLook } from './prefabLib';
 import { checkRoomObjects, checkWorld, repairDoorOpenStates, repairWorld } from '../core/schema.js';
 import { allSlots, dropSlot, loadSlot, saveSlot } from '../core/persist';
 import { isOnlineTransport, send } from './sync';
@@ -1708,20 +1710,12 @@ export function setObjectShadow(mapId: string, objectId: string, patch: Partial<
   });
 }
 
-/** 分类路径统一一下：去空格、去首尾斜杠、合并重复斜杠。空串 = 未分类。 */
-export function normalizeCategory(raw?: string | null): string | undefined {
-  const v = (raw ?? '').trim().replace(/\s*\/\s*/g, '/').replace(/\/+$/g, '').replace(/^\/+/, '');
-  return v ? v.slice(0, 120) : undefined;
-}
-
-/** 把地图上一件物件连外观、尺寸、常用属性一起存成「成型的物件」。返回元件 id。 */
-export function savePrefabFromObject(mapId: string, objectId: string, opts: { name?: string; category?: string } = {}): string | null {
-  const world = getWorld();
-  const map = findMap(world, mapId);
-  const obj = map?.objects.find((o) => o.id === objectId);
-  if (!map || !obj || obj.kind !== 'object') { toast('先选中一件物件'); return null; }
-  if (isArchitectureObject(obj)) { toast('墙和门洞属于建筑，不能存成普通元件'); return null; }
-  const group = map.groups?.find((g) => g.objectId === objectId);
+/**
+ * 一件物件 → 元件快照。media 传当前工程的媒体表；顺带把这条元件用到的媒体元数据带出来，
+ * 存进全局库时图片文件才跟着走（blob 本来就在全局 IndexedDB 里）。
+ */
+function prefabSnapshot(media: readonly MediaMeta[], map: GameMap, obj: MapObject, opts: { name?: string; category?: string } = {}) {
+  const group = map.groups?.find((g) => g.objectId === obj.id);
   const prefab: ObjectPrefab = {
     id: uid(),
     name: (opts.name ?? '').trim() || obj.name || '新元件',
@@ -1740,8 +1734,88 @@ export function savePrefabFromObject(mapId: string, objectId: string, opts: { na
   if (obj.pushable) prefab.pushable = true;
   if (obj.heavy) prefab.heavy = true;
   if (obj.notes) prefab.notes = obj.notes;
+  const used = [prefab.texture?.mediaId, prefab.texture?.frontMediaId, prefab.shadow?.mediaId]
+    .filter((id): id is string => !!id)
+    .map((id) => media.find((m) => m.id === id))
+    .filter((m): m is MediaMeta => !!m);
+  return { prefab, media: used };
+}
+
+/** 地图上这件物件能不能存成元件；不能就说清原因。 */
+function prefabSource(mapId: string, objectId: string) {
+  const world = getWorld();
+  const map = findMap(world, mapId);
+  const obj = map?.objects.find((o) => o.id === objectId);
+  if (!map || !obj || obj.kind !== 'object') { toast('先选中一件物件'); return null; }
+  if (isArchitectureObject(obj)) { toast('墙和门洞属于建筑，不能存成普通元件'); return null; }
+  return { world, map, obj };
+}
+
+/** 把地图上一件物件连外观、尺寸、常用属性一起存成「成型的物件」（本工程）。返回元件 id。 */
+export function savePrefabFromObject(mapId: string, objectId: string, opts: { name?: string; category?: string } = {}): string | null {
+  const src = prefabSource(mapId, objectId);
+  if (!src) return null;
+  const { prefab } = prefabSnapshot(src.world.media, src.map, src.obj, opts);
   update((d) => { d.prefabs ??= []; d.prefabs.push(prefab); });
   return prefab.id;
+}
+
+/** 同上，但直接存进全局库（跨工程用）。 */
+export function saveObjectToGlobal(mapId: string, objectId: string, opts: { name?: string; category?: string } = {}): string | null {
+  const src = prefabSource(mapId, objectId);
+  if (!src) return null;
+  const { prefab, media } = prefabSnapshot(src.world.media, src.map, src.obj, opts);
+  appendToGlobal([prefab], media);
+  return prefab.id;
+}
+
+/** 把本工程里的元件复制一份到全局库（图片元数据一起带过去）。 */
+export function copyPrefabToGlobal(prefabId: string): boolean {
+  const world = getWorld();
+  const p = world.prefabs?.find((x) => x.id === prefabId);
+  if (!p) return false;
+  const used = [p.texture?.mediaId, p.texture?.frontMediaId, p.shadow?.mediaId]
+    .filter((id): id is string => !!id)
+    .map((id) => world.media.find((m) => m.id === id))
+    .filter((m): m is MediaMeta => !!m);
+  appendToGlobal([{ ...structuredClone(p), id: uid() }], used);
+  return true;
+}
+
+/** 把全局库里的元件复制进本工程（媒体缺什么补什么），返回工程内的新元件 id。 */
+export function copyGlobalPrefabToProject(globalId: string): string | null {
+  const cat = getPrefabCatalog();
+  const src = cat.prefabs.find((p) => p.id === globalId);
+  if (!src) return null;
+  const clone: ObjectPrefab = { ...structuredClone(src), id: uid() };
+  const used = [clone.texture?.mediaId, clone.texture?.frontMediaId, clone.shadow?.mediaId]
+    .filter((id): id is string => !!id)
+    .map((id) => cat.media.find((m) => m.id === id))
+    .filter((m): m is MediaMeta => !!m);
+  update((d) => {
+    for (const m of used) if (!d.media.some((x) => x.id === m.id)) d.media.push({ ...m });
+    d.prefabs ??= [];
+    d.prefabs.push(clone);
+  });
+  return clone.id;
+}
+
+/** 用地图上的这件物件刷新全局元件的外观（名字/分类保留库里的）。 */
+export function refreshGlobalFromObject(globalId: string, mapId: string, objectId: string): boolean {
+  const src = prefabSource(mapId, objectId);
+  if (!src) return false;
+  const { prefab, media } = prefabSnapshot(src.world.media, src.map, src.obj);
+  return replaceGlobalLook(globalId, prefab, media);
+}
+
+/** 批量导入：把准备好的元件和媒体一次性加进本工程（一步撤销）。 */
+export function addPrefabsToProject(prefabs: ObjectPrefab[], media: MediaMeta[]) {
+  if (!prefabs.length) return;
+  update((d) => {
+    for (const m of media) if (!d.media.some((x) => x.id === m.id)) d.media.push({ ...m });
+    d.prefabs ??= [];
+    d.prefabs.push(...prefabs);
+  });
 }
 
 /** 用地图上的这件物件覆盖元件的外观和尺寸（属性也一起）；已放下的实例不会跟着变。 */
@@ -1784,12 +1858,10 @@ export function deletePrefab(prefabId: string) {
   update((d) => { if (d.prefabs) d.prefabs = d.prefabs.filter((x) => x.id !== prefabId); });
 }
 
-/** 放下一件元件：复制一份物件；有贴图就顺手建一个物件贴图组。返回新物件 id。 */
-export function stampPrefab(mapId: string, prefabId: string, x: number, y: number): string | null {
-  const world = getWorld();
-  const map = findMap(world, mapId);
-  const pf = world.prefabs?.find((p) => p.id === prefabId);
-  if (!map || !pf) return null;
+/** 放下一个元件快照（工程库和全局库共用）。extraMedia 是全局库元件需要补进工程的媒体。 */
+function stampPrefabLike(mapId: string, pf: ObjectPrefab, x: number, y: number, extraMedia: MediaMeta[] = []): string | null {
+  const map = findMap(getWorld(), mapId);
+  if (!map) return null;
   if (pf.w > map.width || pf.h > map.height) { toast(`「${pf.name}」比这张地图还大（${pf.w}×${pf.h}），放不下`); return null; }
   const cx = Math.max(0, Math.min(map.width - pf.w, Math.floor(x)));
   const cy = Math.max(0, Math.min(map.height - pf.h, Math.floor(y)));
@@ -1808,6 +1880,7 @@ export function stampPrefab(mapId: string, prefabId: string, x: number, y: numbe
   if (pf.notes) o.notes = pf.notes;
   update((d) => {
     const m = findMap(d, mapId); if (!m) return;
+    for (const mm of extraMedia) if (!d.media.some((x) => x.id === mm.id)) d.media.push({ ...mm });
     m.objects.push(o);
     if (pf.texture) {
       m.groups ??= [];
@@ -1819,6 +1892,24 @@ export function stampPrefab(mapId: string, prefabId: string, x: number, y: numbe
     }
   });
   return o.id;
+}
+
+/** 从本工程库放下一件元件。 */
+export function stampPrefab(mapId: string, prefabId: string, x: number, y: number): string | null {
+  const pf = getWorld().prefabs?.find((p) => p.id === prefabId);
+  return pf ? stampPrefabLike(mapId, pf, x, y) : null;
+}
+
+/** 从全局库放下一件元件：先把用到的媒体补进本工程，再放。 */
+export function stampGlobalPrefab(mapId: string, globalId: string, x: number, y: number): string | null {
+  const cat = getPrefabCatalog();
+  const pf = cat.prefabs.find((p) => p.id === globalId);
+  if (!pf) return null;
+  const used = [pf.texture?.mediaId, pf.texture?.frontMediaId, pf.shadow?.mediaId]
+    .filter((id): id is string => !!id)
+    .map((id) => cat.media.find((m) => m.id === id))
+    .filter((m): m is MediaMeta => !!m);
+  return stampPrefabLike(mapId, pf, x, y, used);
 }
 
 /** 贴图归类（单张）。 */

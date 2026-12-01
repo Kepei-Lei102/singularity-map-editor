@@ -133,7 +133,7 @@ function Editor() {
       }
       if (e.key === '[') { const p = panels.current.left; p.setOpen(!p.open); return; }
       if (e.key === ']') { const p = panels.current.right; p.setOpen(!p.open); return; }
-      if (e.key === 'Escape') setUI({ pendingConn: null, pendingPrefab: null, selection: null, tool: 'select', heightRect: null });
+      if (e.key === 'Escape') setUI({ pendingConn: null, pendingPrefab: null, pendingGlobalPrefab: null, selection: null, tool: 'select', heightRect: null });
       else if (e.key === 'Delete' || e.key === 'Backspace') deleteSelection();
       else {
         // 一个字母可能带两个工具：按一下用上次的，再按一下切到另一个。

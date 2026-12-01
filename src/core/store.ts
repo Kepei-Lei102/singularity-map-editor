@@ -473,6 +473,8 @@ export interface UIState {
   pendingConn: { mapId: string; x: number; y: number } | null;
   /** 物件库里点中的元件：在地图上点一下就放一件。Esc 退出。 */
   pendingPrefab?: string | null;
+  /** 全局库里点中的元件（和 pendingPrefab 二选一）。 */
+  pendingGlobalPrefab?: string | null;
   pick: { mapId: string; x: number; y: number } | null; // 最近一次点的格子（一格多物时列出来）
   unlock: boolean; // 备团/带团时临时解锁上一级的编辑（兜底保险）
   diskTarget: string | null; // 用命令行带文件启动时，⌘S 存回的路径

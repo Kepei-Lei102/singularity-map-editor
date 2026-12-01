@@ -67,3 +67,9 @@ export function parseCell(s: string): { x: number; y: number } | null {
   for (const ch of m[1].toUpperCase()) x = x * 26 + (ch.charCodeAt(0) - 64);
   return { x: x - 1, y: +m[2] - 1 };
 }
+
+/** 分类路径统一一下：去空格、去首尾斜杠、合并重复斜杠。空串 = 未分类。 */
+export function normalizeCategory(raw?: string | null): string | undefined {
+  const v = (raw ?? '').trim().replace(/\s*\/\s*/g, '/').replace(/\/+$/g, '').replace(/^\/+/, '');
+  return v ? v.slice(0, 120) : undefined;
+}

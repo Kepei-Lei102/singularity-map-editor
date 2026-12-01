@@ -54,8 +54,14 @@ export function applyMediaIndex(world: { media?: MediaMeta[] } | null) {
     : [];
   setMediaIndex(list);
 }
-/** 这个媒体 ID 在当前世界里存在哪。 */
-export const storageKey = (id: string) => keyOf.get(id) ?? id;
+/** 当前世界之外的一份额外索引（全局物件库自己的媒体），找 blob 时先看世界再看它。 */
+let extraKeyOf = new Map<string, string>();
+export function setGlobalMediaIndex(list: MediaMeta[]) {
+  extraKeyOf = new Map(list.map((m) => [m.id, m.key ?? m.id]));
+  mediaChanged();
+}
+/** 这个媒体 ID 存在哪：先查当前世界，再查全局库，最后按 ID 当老数据。 */
+export const storageKey = (id: string) => keyOf.get(id) ?? extraKeyOf.get(id) ?? id;
 export const getBlob = (id: string) => getRaw(storageKey(id));
 
 /** 按内容算存储名：v: + SHA-256（同样的内容只存一份）。算不了哈希的环境就用随机名，照样不覆盖别的。 */

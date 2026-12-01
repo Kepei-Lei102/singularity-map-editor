@@ -1,7 +1,8 @@
 import { effectiveLayer } from '../scene/vision';
 import { objectEnabled } from '../core/objectData.js';
 import { architectureWalls, architectureDoors, isArchitectureObject, characterPathClear, furnitureSweepBlocked, isSubdivided, tokenPosition, objectRect, anchorFromPoint } from '../scene/architecture';
-import { addArchitectureDoor, addArchitectureWall, eraseArchitecture, moveMapToken, paintFog, paintMaterialCells, paintMaterialSubcells, paintCellGroup, paintTerrainCells, paintTerrainSubcells, toggleArchitectureDoor, nudgeHeight, stampPrefab } from '../runtime/actions';
+import { addArchitectureDoor, addArchitectureWall, eraseArchitecture, moveMapToken, paintFog, paintMaterialCells, paintMaterialSubcells, paintCellGroup, paintTerrainCells, paintTerrainSubcells, toggleArchitectureDoor, nudgeHeight, stampPrefab, stampGlobalPrefab } from '../runtime/actions';
+import { getPrefabCatalog } from '../runtime/prefabLib';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { GameMap, World } from '../core/types';
 import { CS, cellLine, uid } from '../core/util';
@@ -251,11 +252,17 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
     const s = getUI();
     if (s.trial?.markMode && onCellClick) { onCellClick(cx, cy); return; }
     // 物件库里点中的元件：点一下就放一件，放完还留在手上（连着摆一排）。Esc 退出。
-    if (mode !== 'player' && s.pendingPrefab && canEditMap(s)) {
+    const armedProject = s.pendingPrefab;
+    const armedGlobal = s.pendingGlobalPrefab;
+    if (mode !== 'player' && (armedProject || armedGlobal) && canEditMap(s)) {
       const { gx, gy } = toCell(e);
-      const id = stampPrefab(map.id, s.pendingPrefab, Math.floor(gx), Math.floor(gy));
+      const id = armedGlobal
+        ? stampGlobalPrefab(map.id, armedGlobal, Math.floor(gx), Math.floor(gy))
+        : stampPrefab(map.id, armedProject!, Math.floor(gx), Math.floor(gy));
       if (id) {
-        const p = getWorld().prefabs?.find((x) => x.id === s.pendingPrefab);
+        const p = armedGlobal
+          ? getPrefabCatalog().prefabs.find((x) => x.id === armedGlobal)
+          : getWorld().prefabs?.find((x) => x.id === armedProject);
         if (p) toast(`放下「${p.name}」（${p.w}×${p.h}）`);
         setUI({ selection: { type: 'object', mapId: map.id, id }, tab: 'inspect' });
       }
@@ -606,21 +613,26 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
     <div ref={wrap} className="canvas-wrap">
       <canvas
         ref={canvas}
-        style={{ width: size.w, height: size.h, cursor: mode !== 'player' && canEditMap(ui) && ui.pendingPrefab ? 'copy' : cursor }}
+        style={{ width: size.w, height: size.h, cursor: mode !== 'player' && canEditMap(ui) && (ui.pendingPrefab || ui.pendingGlobalPrefab) ? 'copy' : cursor }}
         onPointerDown={onDown}
         onDragOver={(e) => {
-          if (mode !== 'player' && canEditMap(getUI()) && e.dataTransfer.types.includes('application/x-ts-prefab')) {
+          if (mode !== 'player' && canEditMap(getUI()) && (e.dataTransfer.types.includes('application/x-ts-prefab') || e.dataTransfer.types.includes('application/x-ts-prefab-global'))) {
             e.preventDefault(); e.dataTransfer.dropEffect = 'copy';
           }
         }}
         onDrop={(e) => {
           if (mode === 'player' || !canEditMap(getUI())) return;
-          const id = e.dataTransfer.getData('application/x-ts-prefab');
-          if (!id) return;
+          const globalId = e.dataTransfer.getData('application/x-ts-prefab-global');
+          const projectId = e.dataTransfer.getData('application/x-ts-prefab');
+          if (!globalId && !projectId) return;
           e.preventDefault();
           const { gx, gy } = toCell(e);
-          const oid = stampPrefab(map.id, id, Math.floor(gx), Math.floor(gy));
-          const p = getWorld().prefabs?.find((x) => x.id === id);
+          const oid = globalId
+            ? stampGlobalPrefab(map.id, globalId, Math.floor(gx), Math.floor(gy))
+            : stampPrefab(map.id, projectId, Math.floor(gx), Math.floor(gy));
+          const p = globalId
+            ? getPrefabCatalog().prefabs.find((x) => x.id === globalId)
+            : getWorld().prefabs?.find((x) => x.id === projectId);
           if (oid && p) {
             toast(`放下「${p.name}」（${p.w}×${p.h}）`);
             setUI({ selection: { type: 'object', mapId: map.id, id: oid }, tab: 'inspect' });

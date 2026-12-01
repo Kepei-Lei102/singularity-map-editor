@@ -19,6 +19,8 @@ export * from './src/core/schema.js';
 export * from './src/core/grid';
 export * from './src/runtime/actions';
 export * from './src/runtime/indexAI';
+export * from './src/runtime/prefabLib';
+export * from './src/runtime/prefabImport';
 export { playerWorld } from './src/runtime/hostSession';`,
     resolveDir: root,
   },
@@ -197,4 +199,89 @@ test('玩家载荷不带物件库（那是主持人的内容）', () => {
   api.setUI({ mapId });
   const payload = api.playerWorld(api.getWorld(), mapId);
   assert.deepEqual(payload.prefabs, []);
+});
+
+const fakeFile = (path) => ({ path, file: { size: 10, type: 'image/png' } });
+
+test('批量导入：按 -顶视 / -立面 / -影子 配组，文件夹根不算分类', () => {
+  const drafts = api.parseImportFiles([
+    fakeFile('素材/家具/卧室/床-顶视.png'),
+    fakeFile('素材/家具/卧室/床-立面.png'),
+    fakeFile('素材/家具/卧室/床-影子.png'),
+    fakeFile('素材/家具/卧室/衣柜-顶视.webp'),
+    fakeFile('素材/家具/卧室/镜子.png'),
+  ], { stripRoot: true });
+  const bed = drafts.find((d) => d.name === '床');
+  assert.equal(bed.category, '家具/卧室');
+  assert.ok(bed.top && bed.front && bed.shadow);
+  const closet = drafts.find((d) => d.name === '衣柜');
+  assert.equal(closet.category, '家具/卧室');
+  assert.ok(closet.top && !closet.front);
+  const mirror = drafts.find((d) => d.name === '镜子');
+  assert.equal(mirror.extras.length, 1);
+  assert.equal(mirror.top, undefined);
+});
+
+test('批量导入：英文后缀、zip 不剥根、同用途重复交给用户挑', () => {
+  const drafts = api.parseImportFiles([
+    fakeFile('家具/床-top.png'),
+    fakeFile('家具/床_front.jpg'),
+    fakeFile('家具/床-顶视.png'),
+    fakeFile('家具/床-shadow.png'),
+    fakeFile('.DS_Store'),
+    fakeFile('家具/notes.txt'),
+  ], { stripRoot: false });
+  assert.equal(drafts.length, 1);
+  const d = drafts[0];
+  assert.equal(d.category, '家具');
+  assert.equal(d.name, '床');
+  assert.ok(d.top && d.front && d.shadow);
+  assert.equal(d.extras.length, 1, '第二张顶视图进了 extras');
+  const assigned = api.assignImportRole(d, d.extras[0], 'shadow');
+  assert.equal(assigned.shadow, d.extras[0]);
+  assert.equal(assigned.extras.length, 1, '原来的影子退回来了');
+});
+
+test('全局库：跨工程元件能把媒体补进工程，分类应用和复制都不串', () => {
+  localStorage.removeItem('ts-prefab-catalog');
+  api.__resetPrefabCatalog();
+  const w = bedWorld();
+  w.prefabs = [];
+  api.replaceWorld(w);
+  const mapId = api.getWorld().maps[0].id;
+  const lampMedia = { id: 'art-lamp-top', name: '灯-顶视', mime: 'image/png', size: 10, role: 'top', key: 'v:lamp' };
+  const lamp = { id: 'pf-lamp-global', name: '台灯', icon: '', color: '#888', w: 1, h: 1, height: 0.8, category: '家具/灯具', texture: { mediaId: 'art-lamp-top', fit: 'fill' } };
+  api.appendToGlobal([lamp], [lampMedia]);
+  assert.equal(api.getPrefabCatalog().prefabs.length, 1);
+
+  const oid = api.stampGlobalPrefab(mapId, 'pf-lamp-global', 3, 2);
+  assert.ok(oid);
+  const after = api.getWorld();
+  assert.ok(after.media.some((m) => m.id === 'art-lamp-top'), '全局媒体被补进工程');
+  assert.ok(after.maps[0].objects.find((o) => o.id === oid));
+  assert.equal(after.maps[0].groups.find((g) => g.objectId === oid).texture.mediaId, 'art-lamp-top');
+  assert.equal(after.prefabs.length, 0, '从全局放置不往工程库里塞副本');
+
+  const copy = api.copyGlobalPrefabToProject('pf-lamp-global');
+  assert.ok(copy && copy !== 'pf-lamp-global');
+  assert.equal(api.getWorld().prefabs.length, 1);
+
+  api.copyPrefabToGlobal(copy);
+  const globals = api.getPrefabCatalog();
+  assert.equal(globals.prefabs.length, 2);
+  assert.ok(globals.prefabs.every((p) => p.id !== undefined));
+});
+
+test('全局库的 AI 分类应用只动全局，未知 id 会报出来', () => {
+  localStorage.removeItem('ts-prefab-catalog');
+  api.__resetPrefabCatalog();
+  api.appendToGlobal([
+    { id: 'pf-a', name: '柜子', icon: '', color: '#888', w: 1, h: 2, height: 1, texture: { mediaId: 'gm1', fit: 'fill' } },
+  ], [{ id: 'gm1', name: '柜子-顶视', mime: 'image/png', size: 1, role: 'top' }]);
+  const r = api.applyGlobalAssignments({ media: { gm1: '家具/储物' }, prefabs: { 'pf-a': '家具/储物/柜', ghost: '家具' } });
+  assert.deepEqual([r.media, r.prefabs], [1, 1]);
+  assert.deepEqual(r.unknown, ['元件 ghost']);
+  const cat = api.getPrefabCatalog();
+  assert.equal(cat.media.find((m) => m.id === 'gm1').category, '家具/储物');
+  assert.equal(cat.prefabs.find((p) => p.id === 'pf-a').category, '家具/储物/柜');
 });

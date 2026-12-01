@@ -2,7 +2,7 @@
 // AI 交回一个 JSON：每件东西归到哪个分类。作者粘回来，按 id 应用。
 // 和流程图那套一样：浏览器里不存 API Key，复制清单 / 贴回 JSON 都由作者经手。
 import { getWorld, update } from '../core/store';
-import type { World } from '../core/types';
+import type { MediaMeta, ObjectPrefab, World } from '../core/types';
 import { normalizeCategory } from './actions';
 
 export interface IndexAssignments {
@@ -11,25 +11,26 @@ export interface IndexAssignments {
 }
 
 /** 现有的分类路径（含中间层），给输入框做候选。 */
-export function collectCategories(w: World): string[] {
+export function collectCategoriesOf(media: readonly MediaMeta[], prefabs: readonly ObjectPrefab[]): string[] {
   const out = new Set<string>();
   const add = (cat?: string) => {
     if (!cat) return;
     const parts = cat.split('/');
     for (let i = 1; i <= parts.length; i++) out.add(parts.slice(0, i).join('/'));
   };
-  for (const m of w.media) add(m.category);
-  for (const p of w.prefabs ?? []) add(p.category);
+  for (const m of media) add(m.category);
+  for (const p of prefabs) add(p.category);
   return [...out].sort((a, b) => a.localeCompare(b, 'zh'));
 }
+export const collectCategories = (w: World) => collectCategoriesOf(w.media, w.prefabs ?? []);
 
-/** 给 AI 的清单：纯文本说明 + 两段 JSON。 */
-export function buildIndexContext(w: World): string {
-  const cats = collectCategories(w);
-  const media = w.media
+/** 给 AI 的清单：纯文本说明 + 两段 JSON。本工程和全局库共用这一份。 */
+export function buildIndexContextFor(mediaList: readonly MediaMeta[], prefabsList: readonly ObjectPrefab[]): string {
+  const cats = collectCategoriesOf(mediaList, prefabsList);
+  const media = mediaList
     .filter((m) => m.mime.startsWith('image/'))
     .map((m) => ({ id: m.id, name: m.name, role: m.role ?? null, size: m.w && m.h ? `${m.w}×${m.h}` : null, category: m.category ?? '' }));
-  const prefabs = (w.prefabs ?? []).map((p) => ({ id: p.id, name: p.name, size: `${p.w}×${p.h}`, artHeight: p.artHeight ?? null, category: p.category ?? '' }));
+  const prefabs = prefabsList.map((p) => ({ id: p.id, name: p.name, size: `${p.w}×${p.h}`, artHeight: p.artHeight ?? null, category: p.category ?? '' }));
   return `这是《奇点之后》地图编辑器的素材索引。请帮我给贴图和「成型的物件」分类。
 
 规则：
@@ -55,6 +56,7 @@ ${JSON.stringify(prefabs, null, 2)}
 \`\`\`
 `;
 }
+export const buildIndexContext = (w: World) => buildIndexContextFor(w.media, w.prefabs ?? []);
 
 /** 从回复里抠出 JSON。找不到就返回错误文本。 */
 export function parseIndexReply(text: string): IndexAssignments | { error: string } {
