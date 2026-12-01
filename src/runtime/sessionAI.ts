@@ -147,8 +147,8 @@ export async function requestSessionAI(settings: AdvisorSettings, context: strin
   if (context.length > CONTEXT_LIMIT || JSON.stringify(messages).length > HISTORY_LIMIT || messages.some(m => m.content.length > REPLY_LIMIT)) throw new Error('上下文或对话超过预算，请缩小工程或清空对话');
   let bootstrap: Response;
   try { bootstrap = await fetch('/__ai-session', { cache: 'no-store', credentials: 'same-origin', signal }); }
-  catch { throw new Error('无法连接 AI 网关，请使用主持人启动器'); }
-  if (!bootstrap.ok) throw new Error('AI 网关未启用，请使用主持人启动器');
+  catch { throw new Error('无法连接 AI 网关，请从「启动线上带团」打开的本机地址进'); }
+  if (!bootstrap.ok) throw new Error('AI 网关未启用，请从「启动线上带团」打开的本机地址进');
   const { token } = await bootstrap.json();
   if (typeof token !== 'string' || !token) throw new Error('AI 网关会话无效');
   const res = await fetch('/__ai', { method: 'POST', credentials: 'same-origin', signal,

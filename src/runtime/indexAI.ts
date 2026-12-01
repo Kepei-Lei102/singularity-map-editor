@@ -119,8 +119,8 @@ export async function requestIndexAI(settings: IndexAISettings, context: string,
   if (images.length > 16) throw new Error('一次最多让 AI 看 16 张缩略图');
   let boot: Response;
   try { boot = await fetch('/__ai-session', { cache: 'no-store', credentials: 'same-origin', signal }); }
-  catch { throw new Error('连不上本机 AI 网关：要用主持人启动器打开，单文件版没有网关'); }
-  if (!boot.ok) throw new Error('AI 网关未启用：请用主持人启动器打开编辑器');
+  catch { throw new Error('连不上本机 AI 网关：要用「启动线上带团」打开的本机地址，单文件版没有网关'); }
+  if (!boot.ok) throw new Error('AI 网关未启用：请从「启动线上带团」打开的本机地址进');
   const { token } = await boot.json();
   if (typeof token !== 'string' || !token) throw new Error('AI 网关会话无效');
   const res = await fetch('/__ai-index', { method: 'POST', credentials: 'same-origin', signal,
@@ -132,17 +132,39 @@ export async function requestIndexAI(settings: IndexAISettings, context: string,
   return data.text;
 }
 
-/** 批量导入时让 AI 看缩略图猜分类：每条候选带一个短 id（d0…），图片按同样顺序发过去。 */
-export interface DraftGuessItem { id: string; name: string; category: string; image: string }
+/** 批量导入时让 AI 看缩略图整理：每条候选带一个短 id（d0…），图片按同样顺序发过去。 */
+export interface DraftGuessItem {
+  id: string; name: string; category: string; image: string;
+  /** 文件夹路径（作者已经分好的类），AI 要优先沿用。 */
+  folder?: string;
+  /** 这一件的全部文件路径，用来让 AI 读命名结构。 */
+  paths?: string[];
+  /** 已经认出来的用途，例如 ['顶视','立面']。 */
+  roles?: string[];
+  hasTop?: boolean;
+}
+
+/** AI 对一件东西的建议：可以只给分类，也可以顺带给名字。 */
+export interface DraftSuggestion { name?: string; category?: string }
 
 export function buildDraftContext(items: readonly DraftGuessItem[], existing: readonly string[] = []): string {
-  const lines = items.map((it, i) => `${i + 1}. id=${it.id} 名字=${it.name} 现有分类=${it.category || '（空）'}`);
+  const lines = items.map((it, i) => {
+    const files = it.paths?.length ? it.paths.join('、') : '（未读）';
+    const roles = it.roles?.length ? it.roles.join('、') : '（没认出来）';
+    return `${i + 1}. id=${it.id} 名字=${it.name} 文件夹=${it.folder || '（根目录）'} 现有分类=${it.category || '（空）'} 已认用途=${roles} 文件=${files}`;
+  });
   return `这是《奇点之后》地图编辑器「批量导入」的物件缩略图。图 1 对应下面第 1 条，依次对应。
 
-请结合图片外观和名字，判断每件东西是什么，给它一个分类路径。分类用 / 隔开，最多三层，例如 "家具/卧室/床"、"墙面/墙皮"、"地面/砖"。
+作者很可能已经用文件夹和文件名分好了一部分。请你**先仔细读文件和文件夹结构**，再补空缺：
+- 文件夹路径就是作者给的分类。它够具体就沿用；可以在它下面补更具体的一层，但不要换到无关的大类。
+- 后缀 -顶视 / -立面 / -影子（或 -top / -front / -shadow）是已经确定的用途，不要改。
+- 名字清楚就保留；只有 IMG_1234、1.png、截图 这类名字才改成具体的中文名。
+- 图片只是补充判断；结构和名字比图片更可信。拿不准的分类写 ""，不要瞎猜。
+- 一件东西只能有一个分类路径，最多三层，用 / 隔开。
+
 只返回一个 JSON，不要解释：
-{"drafts":{"物件id":"分类路径"}}
-拿不准的写 ""；只写下面出现过的 id。
+{"drafts":{"物件id":{"name":"名字","category":"分类路径"}}}
+只写下面出现过的 id；可以只写 category。
 
 ## 清单
 ${lines.join('\n')}
@@ -152,8 +174,8 @@ ${existing.length ? existing.map((c) => `- ${c}`).join('\n') : '（还没有）'
 `;
 }
 
-/** 解析看图分类的回复。只认 drafts 里字符串值。 */
-export function parseDraftReply(text: string): Record<string, string> | { error: string } {
+/** 解析看图分类的回复。兼容老的字符串值，也认 {name, category}。 */
+export function parseDraftReply(text: string): Record<string, DraftSuggestion> | { error: string } {
   const raw = text?.trim() ?? '';
   if (!raw) return { error: 'AI 没有返回内容。' };
   const fence = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -163,18 +185,56 @@ export function parseDraftReply(text: string): Record<string, string> | { error:
   if (!data || typeof data !== 'object' || Array.isArray(data)) return { error: 'AI 的回复顶层要是对象。' };
   const drafts = (data as { drafts?: unknown }).drafts;
   if (!drafts || typeof drafts !== 'object' || Array.isArray(drafts)) return { error: 'AI 的回复里没有 drafts。' };
-  const out: Record<string, string> = {};
-  for (const [id, cat] of Object.entries(drafts as Record<string, unknown>)) {
-    if (typeof cat === 'string' && /^d\d+$/.test(id)) out[id] = cat;
+  const out: Record<string, DraftSuggestion> = {};
+  for (const [id, value] of Object.entries(drafts as Record<string, unknown>)) {
+    if (!/^d\d+$/.test(id)) continue;
+    if (typeof value === 'string') { if (value.trim()) out[id] = { category: value.trim() }; continue; }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const v = value as { name?: unknown; category?: unknown };
+    const suggestion: DraftSuggestion = {};
+    if (typeof v.name === 'string' && v.name.trim()) suggestion.name = v.name.trim().slice(0, 60);
+    if (typeof v.category === 'string' && v.category.trim()) suggestion.category = v.category.trim();
+    if (suggestion.name || suggestion.category) out[id] = suggestion;
   }
-  if (!Object.keys(out).length) return { error: 'AI 没给出任何分类。' };
+  if (!Object.keys(out).length) return { error: 'AI 没给出任何分类或名字。' };
   return out;
+}
+
+/** 只有相机默认名/纯编号才让 AI 改名；作者起好的名字不动。 */
+export function isGenericDraftName(name: string): boolean {
+  const n = name.trim();
+  return !n || /^\d+$/.test(n) || /^(?:img|dsc|dscn|image|photo|pic|screenshot|screen[-_ ]?shot|untitled|mmexport|wx_camera|微信图片|截图|屏幕截图|未命名|新图片|新建图片)[\s_-]*\d*$/i.test(n);
+}
+
+// AI 只能在现有文件夹分类下面细化，或给同一条；不能把「家具/卧室」降成「家具」。
+const categoryRelated = (cur: string, next: string) => next === cur || next.startsWith(`${cur}/`);
+// 「素材 / 新建文件夹 / 未分类」这种不是作者真正分的类，允许 AI 换掉。
+const weakCategory = (cur: string) => /^(?:新建文件夹|新建|未命名|未分类|待分类|素材|图片|图像|assets?|images?|pictures?)$/i.test(cur);
+
+/** 把 AI 建议合进一条草稿：文件夹分类优先，AI 只能在它下面细化；名字只补默认名。 */
+export function mergeDraftSuggestion(
+  current: { name: string; category: string }, suggestion: DraftSuggestion,
+): { name: string; category: string; changedName: boolean; changedCategory: boolean } {
+  const curCat = normalizeCategory(current.category) ?? '';
+  const aiCat = normalizeCategory(suggestion.category)?.split('/').slice(0, 3).join('/');
+  let category = curCat;
+  if (aiCat) {
+    if (!curCat || weakCategory(curCat) || categoryRelated(curCat, aiCat)) category = aiCat;
+  }
+  const name = suggestion.name?.trim().slice(0, 60) ?? '';
+  const nextName = name && (isGenericDraftName(current.name) || !current.name.trim()) ? name : current.name;
+  return {
+    name: nextName,
+    category,
+    changedName: nextName !== current.name,
+    changedCategory: category !== current.category,
+  };
 }
 
 export async function requestDraftClassify(
   settings: IndexAISettings, items: readonly DraftGuessItem[], apiKey: string, signal: AbortSignal,
   existing: readonly string[] = [],
-): Promise<Record<string, string> | { error: string }> {
+): Promise<Record<string, DraftSuggestion> | { error: string }> {
   if (!items.length) return { error: '没有可看的图。' };
   if (items.length > 16) return { error: '一次最多看 16 张。' };
   const text = await requestIndexAI(settings, buildDraftContext(items, existing), apiKey, signal,

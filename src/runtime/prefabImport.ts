@@ -91,7 +91,21 @@ export function parseImportFiles(files: readonly ImportFile[], opts: { stripRoot
     if (!d[slot]) d[slot] = f;
     else d.extras.push(f); // 同用途重复：也交给用户挑
   }
-  return [...map.values()].sort((a, b) => `${a.category}/${a.name}`.localeCompare(`${b.category}/${b.name}`, 'zh'));
+  const drafts = [...map.values()];
+  // 没有用途后缀、整件只有一张图的，默认当顶视图：批量导入里绝大多数就是这种。
+  // 多张都没标用途的仍留在 extras，交给窗口问（不会随便把立面当顶视）。
+  for (const d of drafts) {
+    if (!d.top && !d.front && !d.shadow && d.extras.length === 1) {
+      d.top = d.extras[0];
+      d.extras = [];
+    }
+  }
+  return drafts.sort((a, b) => `${a.category}/${a.name}`.localeCompare(`${b.category}/${b.name}`, 'zh'));
+}
+
+/** 草稿涉及的所有文件（给 AI 读结构用）。 */
+export function draftPaths(d: ImportDraft): string[] {
+  return [d.top, d.front, d.shadow, ...d.extras].filter((f): f is ImportFile => !!f).map((f) => f.path);
 }
 
 /** 把一条 extras 指定成某用途。原来占着这个位置的文件退回 extras。 */

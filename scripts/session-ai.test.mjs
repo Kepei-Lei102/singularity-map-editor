@@ -392,13 +392,34 @@ test('client can ask the AI to look at import thumbnails and parse draft categor
       { id: 'd1', name: '柜子', category: '家具', image: 'data:image/jpeg;base64,BBB' },
     ];
     const r = await api.requestDraftClassify({ protocol: 'responses', baseURL: 'https://api.openai.com/v1', model: 'gpt-test' }, items, 'one-shot-key', new AbortController().signal, ['家具/卧室']);
-    assert.deepEqual(r, { d0: '家具/卧室/床', d1: '' });
+    assert.deepEqual(r, { d0: { category: '家具/卧室/床' } });
     assert.equal(body.images.length, 2);
     assert.equal(body.images[0].dataUrl, 'data:image/jpeg;base64,AAA');
-    assert.match(body.context, /d0 名字=床/);
+    assert.match(body.context, /id=d0 名字=床/);
     assert.ok(body.context.includes('家具/卧室'));
+    assert.ok(body.context.includes('先仔细读文件和文件夹结构'));
     assert.equal(api.buildDraftContext(items, ['家具/卧室']), body.context);
-    assert.deepEqual(api.parseDraftReply('```json\n{"drafts":{"d0":"家具"}}\n```'), { d0: '家具' });
+    assert.deepEqual(api.parseDraftReply('```json\n{"drafts":{"d0":"家具"}}\n```'), { d0: { category: '家具' } });
     assert.match(api.parseDraftReply('{"drafts":{"bad":"x"}}').error, /没给出/);
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test('AI 自动整理：文件夹分类优先、只在下面细化；默认名才让 AI 改', async () => {
+  const folder = api.mergeDraftSuggestion({ name: '床', category: '家具/卧室' }, { name: '大床', category: '家具/卧室/双人床' });
+  assert.deepEqual({ name: folder.name, category: folder.category }, { name: '床', category: '家具/卧室/双人床' });
+  const unrelated = api.mergeDraftSuggestion({ name: '床', category: '家具/卧室' }, { category: '地面/砖' });
+  assert.equal(unrelated.category, '家具/卧室', 'AI 不能把作者分好的文件夹换到无关大类');
+  const gap = api.mergeDraftSuggestion({ name: '床', category: '' }, { name: '床', category: '家具/卧室/床' });
+  assert.equal(gap.category, '家具/卧室/床');
+  const weak = api.mergeDraftSuggestion({ name: '床', category: '新建文件夹' }, { category: '家具/卧室/床' });
+  assert.equal(weak.category, '家具/卧室/床', '「新建文件夹」这种弱分类允许 AI 换掉');
+  const specific = api.mergeDraftSuggestion({ name: '床', category: '家具/卧室/床' }, { category: '家具/卧室' });
+  assert.equal(specific.category, '家具/卧室/床', 'AI 不能把更具体的分类降级');
+  const deep = api.mergeDraftSuggestion({ name: '床', category: '' }, { category: '家具/卧室/床/双人' });
+  assert.equal(deep.category, '家具/卧室/床', 'AI 分类最多三层');
+  const generic = api.mergeDraftSuggestion({ name: 'IMG_2041', category: '' }, { name: '木床', category: '家具/卧室/床' });
+  assert.equal(generic.name, '木床');
+  const clear = api.mergeDraftSuggestion({ name: '木床', category: '' }, { name: '床' });
+  assert.equal(clear.name, '木床', '作者起好的名字不动');
+  assert.deepEqual(api.parseDraftReply('{"drafts":{"d0":{"name":"木床","category":"家具/卧室/床"}}}'), { d0: { name: '木床', category: '家具/卧室/床' } });
 });

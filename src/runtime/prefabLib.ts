@@ -83,6 +83,11 @@ export function appendToGlobal(prefabs: ObjectPrefab[], media: MediaMeta[] = [])
   return added;
 }
 
+/** 覆盖导入：用文件里的目录整体替换全局库（先读完整文件，失败不会动旧的）。 */
+export function replaceGlobalCatalog(next: { prefabs: ObjectPrefab[]; media: MediaMeta[] }) {
+  publish({ version: 1, prefabs: next.prefabs, media: next.media }, true);
+}
+
 export function removeGlobalPrefab(id: string) {
   if (!catalog.prefabs.some((p) => p.id === id)) return;
   publish({ ...catalog, prefabs: catalog.prefabs.filter((p) => p.id !== id) }, true);

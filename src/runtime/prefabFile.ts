@@ -10,6 +10,7 @@ export interface LibraryIO {
 }
 export interface LibraryBuildResult { blob: Blob; prefabs: number; media: number; missing: string[]; droppedPrefabs: string[] }
 export interface LibraryImportResult { prefabs: ObjectPrefab[]; media: MediaMeta[]; missing: string[]; droppedPrefabs: string[] }
+export interface LibraryInfo { prefabs: number; media: number; images: number }
 
 const KIND = 'ts-prefab-library';
 const MAX_JSON = 5_000_000;
@@ -67,6 +68,23 @@ export async function buildLibraryZip(catalog: LibrarySnapshot, io: LibraryIO = 
   for (const [name, blob] of files) zip.file(name, await blob.arrayBuffer());
   const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
   return { blob, prefabs: prefabs.length, media: keptMedia.length, missing, droppedPrefabs };
+}
+
+/** 只看目录：是不是库文件、里面大概多少件。用来在「导入」时决定走哪条流程。 */
+export async function inspectLibraryZip(file: Blob): Promise<LibraryInfo | null> {
+  if (file.size > 300_000_000) throw new Error('库文件太大（超过 300 MB）');
+  const { default: JSZip } = await import('jszip');
+  const zip = await JSZip.loadAsync(await file.arrayBuffer());
+  const entry = zip.file('library.json');
+  if (!entry) return null;
+  const text = await entry.async('string');
+  if (text.length > MAX_JSON) throw new Error('素材库目录太大');
+  let data: unknown;
+  try { data = JSON.parse(text); } catch { throw new Error('素材库目录不是合法 JSON'); }
+  if (!isRecord(data) || data.kind !== KIND || data.version !== 1) throw new Error('不是这个编辑器导出的素材库（或版本不认识）');
+  const prefabs = Array.isArray(data.prefabs) ? data.prefabs.filter(cleanPrefab).length : 0;
+  const media = Array.isArray(data.media) ? data.media.filter(isRecord).filter((m) => typeof m.file === 'string').length : 0;
+  return { prefabs, media, images: media };
 }
 
 /** 读库文件并把图片存进本机；不认识的/缺文件的 id 会列出来。 */

@@ -219,8 +219,8 @@ test('批量导入：按 -顶视 / -立面 / -影子 配组，文件夹根不算
   assert.equal(closet.category, '家具/卧室');
   assert.ok(closet.top && !closet.front);
   const mirror = drafts.find((d) => d.name === '镜子');
-  assert.equal(mirror.extras.length, 1);
-  assert.equal(mirror.top, undefined);
+  assert.equal(mirror.extras.length, 0);
+  assert.equal(mirror.top?.path, '素材/家具/卧室/镜子.png', '单图没标用途时默认当顶视图');
 });
 
 test('批量导入：英文后缀、zip 不剥根、同用途重复交给用户挑', () => {
@@ -333,4 +333,30 @@ test('库文件：缺图的元件在合并时不进来，并报出名字', async
   const read = await api.readLibraryZip(blob, { storeBlob: async () => ({ key: 'v:x' }) });
   assert.equal(read.prefabs.length, 0);
   assert.deepEqual(read.droppedPrefabs, ['床']);
+});
+
+test('库文件：先识别是不是库文件；覆盖导入能整体换掉全局库', async () => {
+  const built = await api.buildLibraryZip({ media: [libMedia], prefabs: [libPrefab] }, {
+    loadBlob: async () => new Blob([Uint8Array.from([1, 2, 3])], { type: 'image/png' }),
+  });
+  assert.deepEqual(await api.inspectLibraryZip(built.blob), { prefabs: 1, media: 1, images: 1 });
+
+  const { default: JSZip } = await import('jszip');
+  const rawZip = new JSZip();
+  rawZip.file('家具/卧室/床.png', 'not-a-real-image');
+  const rawBlob = await rawZip.generateAsync({ type: 'blob' });
+  assert.equal(await api.inspectLibraryZip(rawBlob), null, '没有 library.json 就交给批量导入');
+
+  localStorage.removeItem('ts-prefab-catalog');
+  api.__resetPrefabCatalog();
+  api.appendToGlobal([{ ...libPrefab, id: 'old-p1', name: '旧柜子' }], []);
+  assert.equal(api.getPrefabCatalog().prefabs.length, 1);
+  const read = await api.readLibraryZip(built.blob, { storeBlob: async () => ({ key: 'v:over' }) });
+  api.replaceGlobalCatalog({ prefabs: read.prefabs, media: read.media });
+  const cat = api.getPrefabCatalog();
+  assert.equal(cat.prefabs.length, 1);
+  assert.equal(cat.prefabs[0].id, 'lib-p1');
+  assert.equal(cat.media.length, 1);
+  localStorage.removeItem('ts-prefab-catalog');
+  api.__resetPrefabCatalog();
 });

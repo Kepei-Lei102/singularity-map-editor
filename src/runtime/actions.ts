@@ -24,7 +24,7 @@ import { CONN_LABEL, TIERS } from '../core/types';
 import { TIER_LABEL } from '../core/types';
 import { download, normalizeCategory, uid } from '../core/util';
 import { contentKey, delBlob, getRaw, listStored, mediaChanged, putBlobs, storageKey } from './media';
-import { appendToGlobal, getPrefabCatalog, replaceGlobalLook } from './prefabLib';
+import { appendToGlobal, getPrefabCatalog, replaceGlobalCatalog, replaceGlobalLook } from './prefabLib';
 import { buildLibraryZip, readLibraryZip } from './prefabFile';
 import { checkRoomObjects, checkWorld, repairDoorOpenStates, repairWorld } from '../core/schema.js';
 import { allSlots, dropSlot, loadSlot, saveSlot } from '../core/persist';
@@ -1791,10 +1791,11 @@ export async function exportGlobalLibrary(): Promise<{ prefabs: number; media: n
   return { prefabs: r.prefabs, media: r.media, missing: r.missing.length, dropped: r.droppedPrefabs.length, bytes: r.blob.size };
 }
 
-/** 从库文件合并进全局库（同 id 覆盖；图片按内容哈希去重）。 */
-export async function importGlobalLibrary(file: Blob): Promise<{ prefabs: number; media: number; missing: string[]; dropped: number }> {
+/** 从库文件导入全局库。merge=保留现有、同 id 覆盖；overwrite=整体替换（先读成功再动旧的）。 */
+export async function importGlobalLibrary(file: Blob, mode: 'merge' | 'overwrite' = 'merge'): Promise<{ prefabs: number; media: number; missing: string[]; dropped: number }> {
   const r = await readLibraryZip(file);
-  appendToGlobal(r.prefabs, r.media);
+  if (mode === 'overwrite') replaceGlobalCatalog({ prefabs: r.prefabs, media: r.media });
+  else appendToGlobal(r.prefabs, r.media);
   return { prefabs: r.prefabs.length, media: r.media.length, missing: r.missing, dropped: r.droppedPrefabs.length };
 }
 
