@@ -18,6 +18,9 @@ after(() => rm(temp, { recursive: true, force: true }));
 const api = createRequire(import.meta.url)(bundle);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// 可控时钟用：这个 tick 永远拿真实的 setTimeout（测试里会把 globalThis.setTimeout 换成假的）。
+const realSetTimeout = globalThis.setTimeout;
+const tick = () => new Promise((r) => realSetTimeout(r, 0));
 
 test('两个 binding 按轮转拿全局 token，不会一个占满', async () => {
   const pacer = new api.AssetPacer();
@@ -26,21 +29,56 @@ test('两个 binding 按轮转拿全局 token，不会一个占满', async () =>
   assert.deepEqual(seen, ['a', 'b', 'a', 'b']);
 });
 
+// 下面两条用可控时钟：pacer 靠 Date.now 判断「离上次发放够不够」，靠 setTimeout 排下一次 pump。
+// 换成假时钟以后，钉的是节奏规则本身，不受并行跑测试时的调度延迟影响
+// （之前并行时出现过记录间隔 31ms 的假红：不是节奏漏了，是 then 回调晚到）。
+function withFakeClock(run) {
+  const realNow = Date.now, realST = globalThis.setTimeout, realCT = globalThis.clearTimeout;
+  let now = 1000;
+  const timers = [];
+  Date.now = () => now;
+  globalThis.setTimeout = (fn, ms) => { timers.push({ at: now + Math.max(0, Number(ms) || 0), fn }); return timers.length; };
+  globalThis.clearTimeout = () => {};
+  const advance = async () => {
+    while (timers.length) {
+      const next = timers.shift();
+      now = next.at;
+      next.fn();
+      await tick();
+    }
+  };
+  return (async () => {
+    try { await run({ pacer: new api.AssetPacer(), timers, advance, now: () => now }); }
+    finally { Date.now = realNow; globalThis.setTimeout = realST; globalThis.clearTimeout = realCT; }
+  })();
+}
+
 test('单 binding 两块之间至少隔基线 45ms', async () => {
-  const pacer = new api.AssetPacer();
-  const times = [];
-  await Promise.all([0, 1].map((i) => pacer.wait('solo', api.ASSET_PACE_MS).then(() => times.push(Date.now()))));
-  assert.ok(times[1] - times[0] >= api.ASSET_PACE_MS - 5, `间隔 ${times[1] - times[0]}ms`);
+  await withFakeClock(async ({ pacer, timers, advance, now }) => {
+    const granted = [];
+    pacer.wait('solo', api.ASSET_PACE_MS).then(() => granted.push(now()));
+    pacer.wait('solo', api.ASSET_PACE_MS).then(() => granted.push(now()));
+    await tick();
+    assert.deepEqual(granted, [1000], '第一条立刻发，第二条要等');
+    await advance();
+    assert.equal(granted.length, 2, '第二条要发出来');
+    assert.equal(granted[1] - granted[0], api.ASSET_PACE_MS, `间隔 ${granted[1] - granted[0]}ms`);
+    assert.equal(timers.length, 0);
+  });
 });
 
 test('全局 token 连续发时约 20ms 一块', async () => {
-  const pacer = new api.AssetPacer();
-  const times = [];
-  await Promise.all([0, 1, 2].map((i) => pacer.wait(`g${i}`, 0).then(() => times.push(Date.now()))));
-  const gaps = [times[1] - times[0], times[2] - times[1]];
-  assert.ok(gaps.every((g) => g >= 10 && g < 200), `gap=${gaps.join(',')}`);
+  await withFakeClock(async ({ pacer, advance, now }) => {
+    const granted = [];
+    for (const b of ['g0', 'g1', 'g2']) pacer.wait(b, 0).then(() => granted.push(now()));
+    await tick();
+    assert.deepEqual(granted, [1000], '第一条立刻发');
+    await advance();
+    assert.equal(granted.length, 3);
+    const gaps = [granted[1] - granted[0], granted[2] - granted[1]];
+    assert.deepEqual(gaps, [api.ASSET_GLOBAL_TOKEN_MS, api.ASSET_GLOBAL_TOKEN_MS], `gap=${gaps.join(',')}`);
+  });
 });
-
 
 test('12 个 binding 各 2 个 job 都能拿到 token', async () => {
   const pacer = new api.AssetPacer();

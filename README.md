@@ -197,7 +197,9 @@ npm run build:single           # 打成单个 html，在 release-build/ 里
 
 ## 开发
 
-Vite + React + TypeScript。`npm run build` 会先跑类型检查。开发模式下，`window.__ts` 上挂着页面实际在用的 store / actions / trial / perception / vision / sync，方便在控制台测试。
+Vite + React + TypeScript。`npm run build` 会先跑类型检查。
+测试：`npm test`（1119 个用例，串行跑，约 40 秒）。串行是因为其中几个用例按真实时钟断言节奏/超时，
+并行跑会被调度延迟带偏（同一批用例并行时偶发假红）。想快可以 `npm run test:fast`，但红了先按串行复跑一遍。开发模式下，`window.__ts` 上挂着页面实际在用的 store / actions / trial / perception / vision / sync，方便在控制台测试。
 
 ## 许可
 

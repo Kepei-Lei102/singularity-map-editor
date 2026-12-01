@@ -273,6 +273,8 @@ test('线上闭环：主持建房、发邀请、玩家加入、hello/world/say �
   player.send({ type: 'asset-request', requestId: 'r-dup', keys: ['k1'] });
   player.send({ type: 'asset-request', requestId: 'r-dup', keys: ['k1'] });
   await waitFor(() => playerSeen.slice(dupBefore).some((m) => m.type === 'asset-fail' && m.requestId === 'r-dup' && m.reason === 'forbidden'));
+  // 第一条可能还在排队（不占 players），所以不能只等 players===0——要等它自己传完。
+  await waitFor(() => playerSeen.slice(dupBefore).some((m) => m.type === 'asset-end' && m.requestId === 'r-dup'), 5000);
   await waitFor(() => host.assetTransferStats().players === 0);
   const dupMsgs = playerSeen.slice(dupBefore);
   assert.equal(dupMsgs.filter((m) => m.type === 'asset-start' && m.requestId === 'r-dup').length, 1, '第一条 r-dup 只能开一次');
