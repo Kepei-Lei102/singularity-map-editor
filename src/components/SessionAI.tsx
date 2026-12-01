@@ -3,7 +3,7 @@ import { isPlayerEntry } from '../core/deployment';
 import { getUI, onProjectReplaced, projectContext, useUI, useWorld, worldContext } from '../core/store';
 import {
   advisorChangeError, applyAdvisorChange, buildSessionAIContext, captureAdvisorSnapshot, CONTEXT_LIMIT,
-  HISTORY_LIMIT, requestSessionAI, TURN_LIMIT,
+  HISTORY_LIMIT, loadAdvisorSettings, requestSessionAI, saveAdvisorSettings, TURN_LIMIT,
   type AdvisorReply, type AdvisorSettings, type AdvisorSnapshot, type AdvisorTurn,
 } from '../runtime/sessionAI';
 
@@ -17,7 +17,7 @@ export function SessionAI({ onClose, active = true }: { onClose?: () => void; ac
   const currentContext = worldContext();
   const activeMapId = ui.mapId;
   const player = isPlayerEntry();
-  const [settings, setSettings] = useState<AdvisorSettings>({ protocol: 'responses', baseURL: 'https://api.openai.com/v1', model: 'gpt-4.1-mini' });
+  const [settings, setSettings] = useState<AdvisorSettings>(() => loadAdvisorSettings());
   const [messages, setMessages] = useState<AdvisorTurn[]>([]);
   const [prompt, setPrompt] = useState('');
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -93,7 +93,7 @@ export function SessionAI({ onClose, active = true }: { onClose?: () => void; ac
     setAnswer({ ...answer, applied: [...answer.applied, index] });
     setPreview(null); setError('');
   }
-  function changeSettings(patch: Partial<AdvisorSettings>) { setSettings({ ...settings, ...patch }); setPreview(null); }
+  function changeSettings(patch: Partial<AdvisorSettings>) { const next = { ...settings, ...patch }; setSettings(next); saveAdvisorSettings(next); setPreview(null); }
 
   return <section aria-label="主持人 AI 顾问" style={{ padding: 16, maxWidth: 840, margin: '0 auto', overflowWrap: 'anywhere' }}>
     <div className="inline" style={{ justifyContent: 'space-between' }}>

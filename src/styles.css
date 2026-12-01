@@ -631,3 +631,5 @@ label.check.off { opacity: 0.45; }
 .pf-ai-context { height: 150px; }
 .pf-ai-reply { height: 110px; }
 .pf-ai-title { font-size: 13px; font-weight: 600; }
+.pf-ai-sub { margin: 12px 0 5px; font-weight: 600; font-size: 12px; }
+.pf-ai-sub + .hint { margin-top: 2px; }

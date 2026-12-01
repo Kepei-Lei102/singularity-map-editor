@@ -107,3 +107,23 @@ export function applyIndexReply(a: IndexAssignments): { media: number; prefabs: 
   });
   return { media, prefabs, unknown };
 }
+
+/** 直连「本场 AI」网关做分类：和顾问共用 /__ai-session 鉴权，走 /__ai-index。密钥只用于这一次请求。 */
+export interface IndexAISettings { protocol: 'responses' | 'chat-completions'; baseURL: string; model: string }
+
+export async function requestIndexAI(settings: IndexAISettings, context: string, apiKey: string, signal: AbortSignal): Promise<string> {
+  if (context.length > 200_000) throw new Error('素材清单超过 200,000 字符，先按分类缩小范围');
+  let boot: Response;
+  try { boot = await fetch('/__ai-session', { cache: 'no-store', credentials: 'same-origin', signal }); }
+  catch { throw new Error('连不上本机 AI 网关：要用主持人启动器打开，单文件版没有网关'); }
+  if (!boot.ok) throw new Error('AI 网关未启用：请用主持人启动器打开编辑器');
+  const { token } = await boot.json();
+  if (typeof token !== 'string' || !token) throw new Error('AI 网关会话无效');
+  const res = await fetch('/__ai-index', { method: 'POST', credentials: 'same-origin', signal,
+    headers: { 'Content-Type': 'application/json', 'X-AI-Token': token },
+    body: JSON.stringify({ ...settings, context, apiKey }) });
+  const data = await res.json().catch(() => ({} as Record<string, unknown>));
+  if (!res.ok) throw new Error(typeof data.error === 'string' ? data.error : 'AI 网关请求失败');
+  if (typeof data.text !== 'string') throw new Error('AI 网关没有返回文本');
+  return data.text;
+}

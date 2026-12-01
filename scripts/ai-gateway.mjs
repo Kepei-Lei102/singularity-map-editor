@@ -23,6 +23,17 @@ const TALK_ACTION_LIST = [
   '【亲吻】：用亲吻表达亲密',
 ].join('\n');
 
+/** 素材索引分类的系统提示词：只要一张 id→路径 的表，不要解释。 */
+export const INDEX_SYSTEM = `你是地图编辑器的素材索引助手。用户会给你一批贴图和「成型的物件」，以及已有的分类路径。
+请按用途/外观给它们分类，只返回一个 JSON 对象，不要 Markdown、不要解释：
+{"media":{"贴图id":"分类路径"},"prefabs":{"元件id":"分类路径"}}
+
+规则：
+- 分类用路径式，层级用 / 隔开，最多三层，例如 "家具/卧室/床"、"墙面/墙皮"、"地面/砖"。
+- 尽量复用用户给的「已有分类」路径；确实没有合适的再新建，新建要短、具体。
+- 只写有把握的条目；不确定的不要写（或写空字符串 "" 表示未分类）。
+- 不要改名字、不要编 id；一件东西只能有一个分类。`;
+
 /**
  * 意图匹配的系统提示词。跟顾问那套完全分开：
  * 顾问要「只能建议、不许执行」并返回 changes 结构；这里只要一个动作名。
@@ -124,6 +135,16 @@ function isLoopbackEndpoint(endpoint) {
   try { return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(endpoint).hostname); } catch { return false; }
 }
 
+/** 素材索引端点接受的请求字段：只要一段上下文，不要对话历史。 */
+function indexPayload(payload) {
+  if (!object(payload) || Object.keys(payload).some(k => !['protocol', 'baseURL', 'model', 'context', 'apiKey'].includes(k))) reject(400, '索引请求字段无效');
+  const endpoint = advisorEndpoint(payload.baseURL, payload.protocol);
+  if (!string(payload.model, 200) || !/^[\w.\-:/]+$/.test(payload.model)) reject(400, '模型名无效');
+  if (!string(payload.context, 200_000)) reject(400, '素材清单为空或超过 200,000 字符');
+  if (payload.apiKey !== undefined && (typeof payload.apiKey !== 'string' || payload.apiKey.length > 4096 || /[\r\n\x00]/.test(payload.apiKey))) reject(400, 'API Key 格式无效');
+  return { endpoint, model: payload.model, context: payload.context, apiKey: payload.apiKey };
+}
+
 /** 意图端点接受的请求字段，比顾问那套窄。 */
 function intentPayload(payload) {
   if (!object(payload) || Object.keys(payload).some(k => !['protocol', 'baseURL', 'model', 'text', 'apiKey'].includes(k))) reject(400, '意图请求字段无效');
@@ -181,7 +202,7 @@ export function mountAIGateway(middlewares, { token = randomBytes(32).toString('
   };
   middlewares.use((req, res, next) => {
     const route = req.url?.split('?')[0];
-    if (route !== '/__ai' && route !== '/__ai-session' && route !== '/__ai-intent') return next();
+    if (route !== '/__ai' && route !== '/__ai-session' && route !== '/__ai-intent' && route !== '/__ai-index') return next();
     const send = (status, value) => { if (!res.destroyed && !res.writableEnded) { res.statusCode = status; res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.end(JSON.stringify(value)); } };
     res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
@@ -208,6 +229,23 @@ export function mountAIGateway(middlewares, { token = randomBytes(32).toString('
           const payload = await body(req, controller.signal, uploadTimeoutMs);
           const result = await intentRequest(payload, { fetchImpl, env, signal: controller.signal });
           send(200, { action: result.action });
+          return;
+        }
+        if (route === '/__ai-index') {
+          const payload = await body(req, controller.signal, uploadTimeoutMs);
+          const { endpoint, model, context } = indexPayload(payload);
+          let key = payload.apiKey || env.OPENAI_API_KEY || '';
+          if (!string(key, 4096) || /[\r\n\x00]/.test(key)) reject(400, '请填写此次请求的 API Key，或设置启动器 OPENAI_API_KEY');
+          const request = payload.protocol === 'responses'
+            ? { model, instructions: INDEX_SYSTEM, input: [{ role: 'user', content: context }], max_output_tokens: 4096, stream: false, store: false }
+            : { model, messages: [{ role: 'system', content: INDEX_SYSTEM }, { role: 'user', content: context }], max_completion_tokens: 4096, stream: false, store: false };
+          const upstreamPromise = fetchImpl(endpoint, { method: 'POST', redirect: 'error', signal: controller.signal,
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }, body: JSON.stringify(request) });
+          key = '';
+          const upstream = await upstreamPromise;
+          const text = await textOf(upstream, payload.protocol);
+          if (!string(text, MAX_REPLY)) reject(502, 'AI 服务未返回有效长度的文本');
+          send(200, { text });
           return;
         }
         const payload = await body(req, controller.signal, uploadTimeoutMs);

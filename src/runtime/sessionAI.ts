@@ -6,6 +6,23 @@ import { getWorld, projectContext, targetRevision, update, worldContext } from '
 export type AIProtocol = 'responses' | 'chat-completions';
 export interface AdvisorSettings { protocol: AIProtocol; baseURL: string; model: string }
 export interface AdvisorTurn { role: 'user' | 'assistant'; content: string }
+/** 连接设置不是秘密，记在本机方便下次直接用；API Key 从来不存。 */
+const SETTINGS_KEY = 'ts-ai-settings';
+export const ADVISOR_DEFAULT_SETTINGS: AdvisorSettings = { protocol: 'responses', baseURL: 'https://api.openai.com/v1', model: 'gpt-4.1-mini' };
+export function loadAdvisorSettings(fallback: AdvisorSettings = ADVISOR_DEFAULT_SETTINGS): AdvisorSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return fallback;
+    const v = JSON.parse(raw) as unknown;
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return fallback;
+    const r = v as Record<string, unknown>;
+    if ((r.protocol !== 'responses' && r.protocol !== 'chat-completions') || typeof r.baseURL !== 'string' || typeof r.model !== 'string') return fallback;
+    return { protocol: r.protocol, baseURL: r.baseURL.slice(0, 2048), model: r.model.slice(0, 200) };
+  } catch { return fallback; }
+}
+export function saveAdvisorSettings(s: AdvisorSettings) {
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch { /* 存不了就算了 */ }
+}
 export type AdvisorChange =
   | { kind: 'object-state'; mapId: string; objectId: string; fromState: number; toState: number; reason: string }
   | { kind: 'token-status'; mapId: string; tokenId: string; fromStatus: TokenStatus | null; status: TokenStatus | null; reason: string };

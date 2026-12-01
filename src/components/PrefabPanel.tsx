@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { canEditMap, setUI, toast, useUI, useWorld } from '../core/store';
 import {
   deletePrefab, refreshPrefabFromObject, renamePrefab, savePrefabFromObject, setMediaCategory, setPrefabCategory,
 } from '../runtime/actions';
-import { applyIndexReply, buildIndexContext, collectCategories, parseIndexReply } from '../runtime/indexAI';
+import { applyIndexReply, buildIndexContext, collectCategories, parseIndexReply, requestIndexAI } from '../runtime/indexAI';
+import { loadAdvisorSettings, saveAdvisorSettings, type AdvisorSettings } from '../runtime/sessionAI';
 import { useBlobUrl } from '../runtime/media';
 import type { ObjectPrefab } from '../core/types';
 import { Row, Section } from './fields';
@@ -54,6 +55,13 @@ export function PrefabPanel() {
   const [aiOpen, setAiOpen] = useState(false);
   const [reply, setReply] = useState('');
   const [aiNote, setAiNote] = useState('');
+  const [aiSettings, setAiSettings] = useState<AdvisorSettings>(() => loadAdvisorSettings());
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiErr, setAiErr] = useState('');
+  const aiKey = useRef<HTMLInputElement>(null);
+  const aiAbort = useRef<AbortController | null>(null);
+
+  useEffect(() => () => { aiAbort.current?.abort(); }, []);
 
   const prefabs = w.prefabs ?? [];
   const cats = useMemo(() => collectCategories(w), [w]);
@@ -114,12 +122,40 @@ export function PrefabPanel() {
     );
   }
 
-  function applyReply() {
-    const parsed = parseIndexReply(reply);
-    if ('error' in parsed) { setAiNote(parsed.error); return; }
+  function applyParsed(text: string, source: string) {
+    const parsed = parseIndexReply(text);
+    if ('error' in parsed) { setAiNote(`${source}：${parsed.error}`); return; }
     const r = applyIndexReply(parsed);
-    setAiNote(`应用了 ${r.media} 张贴图、${r.prefabs} 件元件${r.unknown.length ? `；有 ${r.unknown.length} 个 id 没对上：${r.unknown.slice(0, 3).join('、')}${r.unknown.length > 3 ? '…' : ''}` : ''}。`);
+    setAiNote(`${source}：应用了 ${r.media} 张贴图、${r.prefabs} 件元件${r.unknown.length ? `；有 ${r.unknown.length} 个 id 没对上：${r.unknown.slice(0, 3).join('、')}${r.unknown.length > 3 ? '…' : ''}` : ''}。`);
+  }
+
+  function applyReply() {
+    applyParsed(reply, '贴回的 JSON');
     setReply('');
+  }
+
+  function changeAISettings(patch: Partial<AdvisorSettings>) {
+    const next = { ...aiSettings, ...patch };
+    setAiSettings(next);
+    saveAdvisorSettings(next);
+  }
+
+  async function classifyDirect() {
+    if (aiBusy) return;
+    const controller = new AbortController();
+    aiAbort.current = controller;
+    setAiBusy(true); setAiErr(''); setAiNote('');
+    const key = aiKey.current?.value ?? '';
+    if (aiKey.current) aiKey.current.value = '';
+    try {
+      const text = await requestIndexAI(aiSettings, buildIndexContext(w), key, controller.signal);
+      applyParsed(text, '本场 AI');
+    } catch (e) {
+      setAiErr(e instanceof Error ? e.message : 'AI 分类失败');
+    } finally {
+      setAiBusy(false);
+      aiAbort.current = null;
+    }
   }
 
   return (
@@ -219,8 +255,26 @@ export function PrefabPanel() {
       {aiOpen && (
         <div className="modal-back" onClick={() => setAiOpen(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="pf-ai-title">素材索引 · 交给 AI</div>
-            <div className="hint">把清单复制给 AI（「本场 AI」、网页模型都行），让它只回分类 JSON，再贴到下面。已有分类会一起给它，方便复用。</div>
+            <div className="pf-ai-title">素材索引 · 让 AI 分类</div>
+            <div className="hint">两种办法：用本场 AI 直接分（要用主持人启动器打开），或者把清单复制给任意 AI、把 JSON 贴回来。单文件版没有本机网关，只能用后者。</div>
+            <div className="pf-ai-sub">① 直接用本场 AI</div>
+            <div className="inline">
+              <select style={{ flex: '0 0 150px' }} value={aiSettings.protocol} onChange={(e) => changeAISettings({ protocol: e.target.value as AdvisorSettings['protocol'] })}>
+                <option value="responses">Responses</option>
+                <option value="chat-completions">Chat Completions</option>
+              </select>
+              <input style={{ flex: '1 1 160px', minWidth: 0 }} value={aiSettings.model} spellCheck={false}
+                onChange={(e) => changeAISettings({ model: e.target.value })} placeholder="模型（如 gpt-4.1-mini）" />
+            </div>
+            <input style={{ width: '100%', boxSizing: 'border-box', marginTop: 6 }} value={aiSettings.baseURL} spellCheck={false}
+              onChange={(e) => changeAISettings({ baseURL: e.target.value })} placeholder="Base URL：https://api.openai.com/v1" />
+            <input ref={aiKey} type="password" autoComplete="off" placeholder="API Key（只用于这次请求；留空用启动器的 OPENAI_API_KEY）"
+              style={{ width: '100%', boxSizing: 'border-box', marginTop: 6 }} />
+            <div className="inline" style={{ marginTop: 6 }}>
+              <button className="small" onClick={classifyDirect} disabled={aiBusy}>{aiBusy ? '正在分类…' : '让 AI 分类'}</button>
+              {aiErr && <span className="hint" style={{ color: '#c66' }}>{aiErr}</span>}
+            </div>
+            <div className="pf-ai-sub">② 或者复制清单，贴回 JSON</div>
             <textarea className="pf-ai-context" readOnly value={buildIndexContext(w)} onFocus={(e) => e.target.select()} />
             <div className="inline">
               <button className="small" onClick={copyContext}>复制清单</button>

@@ -7,11 +7,11 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import http from 'node:http';
 import { build } from 'esbuild';
-import { advisorEndpoint, mountAIGateway } from './ai-gateway.mjs';
+import { advisorEndpoint, INDEX_SYSTEM, mountAIGateway } from './ai-gateway.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const temp = await mkdtemp(join(tmpdir(), 'ts-session-ai-'));
-await build({ stdin: { contents: `export * from './src/runtime/sessionAI'; export * from './src/runtime/trial'; export * from './src/core/defaults'; export * from './src/core/store'; export * from './src/runtime/actions';`, resolveDir: root }, outfile: join(temp, 'advisor.cjs'), bundle: true, platform: 'node', format: 'cjs', logLevel: 'silent' });
+await build({ stdin: { contents: `export * from './src/runtime/sessionAI'; export * from './src/runtime/indexAI'; export * from './src/runtime/trial'; export * from './src/core/defaults'; export * from './src/core/store'; export * from './src/runtime/actions';`, resolveDir: root }, outfile: join(temp, 'advisor.cjs'), bundle: true, platform: 'node', format: 'cjs', logLevel: 'silent' });
 const storage = () => { const data = new Map(); return { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) }; };
 globalThis.localStorage = storage(); globalThis.sessionStorage = storage();
 globalThis.location = { search: '', origin: 'http://localhost' };
@@ -194,7 +194,7 @@ async function gateway(t, opts = {}) {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
   const origin = `http://127.0.0.1:${server.address().port}`;
-  const send = (payload, headers = {}) => fetch(origin + '/__ai', { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json', 'X-AI-Token': 'host-token-123456789', ...headers }, body: typeof payload === 'string' ? payload : JSON.stringify(payload) });
+  const send = (payload, headers = {}, path = '/__ai') => fetch(origin + path, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json', 'X-AI-Token': 'host-token-123456789', ...headers }, body: typeof payload === 'string' ? payload : JSON.stringify(payload) });
   return { origin, send };
 }
 const payload = protocol => ({ protocol, baseURL: 'https://api.openai.com/v1', model: 'gpt-test', apiKey: 'request-secret', context: '{"campaign":"test"}', messages: [{ role: 'user', content: '场外叙述：守卫走了' }] });
@@ -285,4 +285,62 @@ test('gateway rejects truncated/tool responses and oversized upstream; times out
   assert.equal((await huge.send(payload('responses'))).status, 502);
   const slow = await gateway(t, { timeoutMs: 30, fetchImpl: (_url, { signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('secret endpoint')), { once: true })) });
   const result = await slow.send(payload('responses')); assert.equal(result.status, 504); assert.doesNotMatch(await result.text(), /secret endpoint/);
+});
+
+test('index gateway classifies with its own system prompt and never keeps the key', async t => {
+  let sent;
+  const { send } = await gateway(t, { fetchImpl: async (url, opts) => {
+    sent = { url, opts, body: JSON.parse(opts.body) };
+    return url.endsWith('/responses')
+      ? jsonResponse({ status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '```json\n{"media":{"art-pot":"地面/砖"},"prefabs":{}}\n```' }] }] })
+      : jsonResponse({ choices: [{ finish_reason: 'stop', message: { content: '```json\n{"media":{},"prefabs":{}}\n```' } }] });
+  } });
+  const indexPayload = (protocol) => ({ protocol, baseURL: 'https://api.openai.com/v1', model: 'gpt-test', apiKey: 'one-shot-key', context: '这是素材清单：art-pot 香草花台' });
+  const res = await send(indexPayload('responses'), {}, '/__ai-index');
+  assert.equal(res.status, 200);
+  assert.match((await res.json()).text, /art-pot/);
+  assert.equal(sent.url, 'https://api.openai.com/v1/responses');
+  assert.equal(sent.body.instructions, INDEX_SYSTEM);
+  assert.equal(sent.body.input[0].content, '这是素材清单：art-pot 香草花台');
+  assert.equal(sent.body.max_output_tokens, 4096);
+  assert.equal(sent.body.store, false);
+  assert.equal(JSON.stringify(sent.body).includes('one-shot-key'), false);
+
+  const chat = await send(indexPayload('chat-completions'), {}, '/__ai-index');
+  assert.equal(chat.status, 200);
+  assert.equal(sent.url, 'https://api.openai.com/v1/chat/completions');
+  assert.equal(sent.body.messages[0].role, 'system');
+  assert.equal(sent.body.messages[0].content, INDEX_SYSTEM);
+
+  for (const bad of [
+    { ...indexPayload('responses'), messages: [{ role: 'user', content: 'x' }] },
+    { ...indexPayload('responses'), context: '' },
+    { ...indexPayload('responses'), context: 'x'.repeat(200001) },
+    { ...indexPayload('responses'), baseURL: 'file:///etc/passwd' },
+  ]) assert.equal((await send(bad, {}, '/__ai-index')).status, 400);
+  assert.equal((await send(indexPayload('responses'), { 'X-AI-Token': 'bad' }, '/__ai-index')).status, 403);
+});
+
+test('client index request uses the host gateway and reports missing gateway clearly', async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  try {
+    globalThis.fetch = async (url, opts) => {
+      calls.push({ url, opts });
+      if (url === '/__ai-session') return jsonResponse({ token: 'transport-token' });
+      return jsonResponse({ text: '```json\n{"media":{"a":"地面"}}\n```' });
+    };
+    const text = await api.requestIndexAI({ protocol: 'responses', baseURL: 'https://api.openai.com/v1', model: 'gpt-test' }, '清单', 'key', new AbortController().signal);
+    assert.match(text, /"a"/);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].url, '/__ai-session');
+    assert.equal(calls[1].url, '/__ai-index');
+    assert.equal(calls[1].opts.headers['X-AI-Token'], 'transport-token');
+    const body = JSON.parse(calls[1].opts.body);
+    assert.equal(body.context, '清单');
+    assert.equal(body.apiKey, 'key');
+    await assert.rejects(() => api.requestIndexAI({ protocol: 'responses', baseURL: 'x', model: 'm' }, 'x'.repeat(200001), '', new AbortController().signal), /200,000/);
+    globalThis.fetch = async () => { throw new Error('no gateway'); };
+    await assert.rejects(() => api.requestIndexAI({ protocol: 'responses', baseURL: 'x', model: 'm' }, '清单', '', new AbortController().signal), /网关/);
+  } finally { globalThis.fetch = originalFetch; }
 });
