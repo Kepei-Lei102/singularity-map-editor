@@ -230,7 +230,7 @@ export function ArtStudio({ map }: { map: GameMap }) {
         {wallMode ? (
           <WallSlots map={map} pick={pick} setPick={setPick} images={images} choose={choose} />
         ) : token ? (
-          <TokenSlots map={map} token={token} pick={pick} setPick={setPick} images={images} choose={choose} world={world} />
+          <TokenSlots map={map} token={token} pick={pick} setPick={setPick} images={images} choose={choose} />
         ) : obj ? (
           <ObjectSlots map={map} obj={obj} tex={tex} pick={pick} setPick={setPick} images={images} choose={choose} />
         ) : (
@@ -398,68 +398,83 @@ function ObjectSlots({ map, obj, tex, pick, setPick, images, choose }: {
   );
 }
 
-function TokenSlots({ map, token, pick, setPick, images, choose, world }: {
+const TOKEN_LABEL: Partial<Record<PickSlot, string>> = { 'tok-down': '正面', 'tok-up': '背面', 'tok-side': '侧面' };
+
+/** 棋子面板：三张卡（正/背/侧）+ 走图折叠 + 参数折叠；选图同样按用途筛。 */
+function TokenSlots({ map, token, pick, setPick, images, choose }: {
   map: GameMap; token: Token; pick: PickSlot | null;
   setPick: (v: PickSlot | null) => void;
   images: PickImage[];
   choose: (id: string) => void;
-  world: { media: { id: string; name: string }[] };
 }) {
+  const world = useWorld();
   const art = token.art;
-  const nameOf = (id?: string) => id ? (world.media.find((m) => m.id === id)?.name ?? id) : '未设置';
-  const slot = (key: 'down' | 'up' | 'side', label: string, hint: string) => (
-    <div className="art-slot">
-      <div className="art-slot-head">{label}<span className="muted">{nameOf(art?.[key])}</span></div>
-      <div className="inline">
-        <button className="small" onClick={() => setPick(pick === `tok-${key}` ? null : (`tok-${key}` as PickSlot))}>选图</button>
-        {art?.[key] && <button className="danger small" onClick={() => setTokenArt(map.id, token.id, { [key]: null })}>摘掉</button>}
-      </div>
-      <div className="hint">{hint}</div>
-    </div>
-  );
+  const media = (id?: string) => (id ? world.media.find((m) => m.id === id) : undefined);
+  const open = (slot: PickSlot) => setPick(pick === slot ? null : slot);
+  const walkDirs = ['down', 'up', 'side'] as const;
+  const walkCount = walkDirs.filter((k) => art?.walk?.[k]).length;
+  const picking = !!pick?.startsWith('tok-');
   return (
     <>
       <h3 className="art-title">🧍 {token.name}</h3>
-      {slot('down', '正面（朝南）', '面对镜头。没有它，朝南也退回圆盘。')}
-      {slot('up', '背面（朝北）', '背对镜头。')}
-      {slot('side', '侧面（东/西）', '只画朝东一张，朝西自动水平镜像。')}
-      <div className="art-slot">
-        <div className="art-slot-head">走图（横向帧条）<span className="muted">{art?.walk?.cols ?? 4} 帧 / {art?.walk?.fps ?? 8} fps</span></div>
-        {(['down', 'up', 'side'] as const).map((k) => (
-          <div key={k} className="art-walk-row">
-            <span>{k === 'down' ? '正面' : k === 'up' ? '背面' : '侧面'}</span>
-            <span className="muted">{nameOf(art?.walk?.[k])}</span>
-            <button className="small" onClick={() => setPick(pick === `tok-walk-${k}` ? null : (`tok-walk-${k}` as PickSlot))}>选图</button>
-            {art?.walk?.[k] && <button className="danger small" onClick={() => setTokenWalkSheet(map.id, token.id, k, null)}>摘掉</button>}
-          </div>
-        ))}
-        <div className="art-triple">
-          <label>帧数<input className="art-num" type="number" step="1" min="1" max="12" value={art?.walk?.cols ?? 4}
-            onChange={(e) => setTokenWalkSettings(map.id, token.id, { cols: Number(e.target.value) })} /></label>
-          <label>fps<input className="art-num" type="number" step="1" min="1" max="30" value={art?.walk?.fps ?? 8}
-            onChange={(e) => setTokenWalkSettings(map.id, token.id, { fps: Number(e.target.value) })} /></label>
-        </div>
-        <div className="hint">每个方向一张横条，引擎按帧数等分横切。没有走图时，走动只上下颠一颠。</div>
+
+      <div className="art-strip">
+        <MediaCard label="正面" media={media(art?.down)} selected={pick === 'tok-down'}
+          onPick={() => open('tok-down')}
+          onClear={() => { setTokenArt(map.id, token.id, { down: null }); setPick(null); }} />
+        <MediaCard label="背面" media={media(art?.up)} selected={pick === 'tok-up'}
+          onPick={() => open('tok-up')}
+          onClear={() => { setTokenArt(map.id, token.id, { up: null }); setPick(null); }} />
+        <MediaCard label="侧面" media={media(art?.side)} selected={pick === 'tok-side'}
+          onPick={() => open('tok-side')}
+          onClear={() => { setTokenArt(map.id, token.id, { side: null }); setPick(null); }} />
       </div>
 
-      <div className="art-slot">
-        <div className="art-slot-head">画出来多高（格）</div>
-        <input className="art-num" type="number" step="0.1" min="0.5" max="6"
-          value={art?.height ?? 2}
-          onChange={(e) => setTokenArt(map.id, token.id, { height: Number(e.target.value) })} />
-        <div className="hint">脚底锚点不动。默认 2 格，和人物身高无关。</div>
-      </div>
-      {pick?.startsWith('tok-') && (
+      <p className="art-hint">正面朝南、背面朝北；只画朝东一张，朝西自动水平镜像。没有正面就退回圆盘。</p>
+
+      {picking && pick && (
         <div className="art-picker">
-          <div className="art-slot-head">从媒体库选{pick?.startsWith('tok-walk-') ? '走图帧条' : '立绘'}</div>
-          {images.length === 0 && <div className="hint">媒体库里还没有图片。去「媒体库」标签上传。</div>}
-          <div className="art-media-grid">
-            {images.map((m) => (
-              <button key={m.id} className="art-media" title={m.name} onClick={() => choose(m.id)}><Thumb id={m.id} /></button>
-            ))}
+          <div className="art-picker-head">
+            {pick.startsWith('tok-walk-') ? '给走图选帧条' : `给「${TOKEN_LABEL[pick]}」选立绘`}
           </div>
+          <MediaGrid images={images} slot="token" onPick={choose} />
         </div>
       )}
+
+      <details className="art-fold">
+        <summary>走图（横向帧条）<span>{walkCount ? `${walkCount} / 3 张` : '没设'} · {art?.walk?.cols ?? 4} 帧 / {art?.walk?.fps ?? 8} fps</span></summary>
+        <div className="art-fold-body">
+          {walkDirs.map((k) => (
+            <div key={k} className="art-walk-row">
+              <span>{k === 'down' ? '正面' : k === 'up' ? '背面' : '侧面'}</span>
+              <span className="muted">{media(art?.walk?.[k])?.name ?? '未设置'}</span>
+              <button className="small" onClick={() => open(`tok-walk-${k}` as PickSlot)}>
+                {pick === `tok-walk-${k}` ? '收起' : '选图'}
+              </button>
+              {art?.walk?.[k] && <button className="danger small" onClick={() => setTokenWalkSheet(map.id, token.id, k, null)}>摘掉</button>}
+            </div>
+          ))}
+          <div className="art-triple">
+            <label>帧数<input className="art-num" type="number" step="1" min="1" max="12" value={art?.walk?.cols ?? 4}
+              onChange={(e) => setTokenWalkSettings(map.id, token.id, { cols: Number(e.target.value) })} /></label>
+            <label>fps<input className="art-num" type="number" step="1" min="1" max="30" value={art?.walk?.fps ?? 8}
+              onChange={(e) => setTokenWalkSettings(map.id, token.id, { fps: Number(e.target.value) })} /></label>
+          </div>
+          <div className="hint">每个方向一张横条，引擎按帧等分横切。没有走图时，走动只上下颠一颠。</div>
+        </div>
+      </details>
+
+      <details className="art-fold">
+        <summary>参数（一般不动）<span>画出来 {art?.height ?? 2} 格</span></summary>
+        <div className="art-fold-body">
+          <label className="art-field">画出来多高（格）
+            <input className="art-num" type="number" step="0.1" min="0.5" max="6"
+              value={art?.height ?? 2}
+              onChange={(e) => setTokenArt(map.id, token.id, { height: Number(e.target.value) })} />
+          </label>
+          <div className="hint">脚底锚点不动。默认 2 格，和人物身高无关。</div>
+        </div>
+      </details>
     </>
   );
 }
