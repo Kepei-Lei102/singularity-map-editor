@@ -15,7 +15,7 @@ import { materialAtCell } from '../scene/material';
 import { objectRect } from '../scene/architecture';
 import { slotProblem } from './mediaSlot';
 import { applyKnowledge, type KnowledgeEffect } from '../rules/interaction';
-import type { CellGroup, Flow, GameMap, LogEntry, MapObject, MediaAttach, MediaMeta, Room, RoomObjectSnapshot, TextureFit, Tier, Token, World } from '../core/types';
+import type { CellGroup, Flow, GameMap, LogEntry, MapObject, MediaAttach, MediaMeta, ObjectPrefab, Room, RoomObjectSnapshot, TextureFit, Tier, Token, World } from '../core/types';
 import { newObject } from '../core/defaults';
 import { NODE_H, NODE_W } from '../rules/flow';
 export { NODE_H, NODE_W, reachable } from '../rules/flow';
@@ -1705,6 +1705,138 @@ export function setObjectShadow(mapId: string, objectId: string, patch: Partial<
       dy: Math.max(-2, Math.min(2, Math.round((patch.dy ?? prev?.dy ?? 0.02) * 100) / 100)),
       h: Math.max(0.05, Math.min(2, Math.round((patch.h ?? prev?.h ?? 0.35) * 100) / 100)),
     };
+  });
+}
+
+/** 分类路径统一一下：去空格、去首尾斜杠、合并重复斜杠。空串 = 未分类。 */
+export function normalizeCategory(raw?: string | null): string | undefined {
+  const v = (raw ?? '').trim().replace(/\s*\/\s*/g, '/').replace(/\/+$/g, '').replace(/^\/+/, '');
+  return v ? v.slice(0, 120) : undefined;
+}
+
+/** 把地图上一件物件连外观、尺寸、常用属性一起存成「成型的物件」。返回元件 id。 */
+export function savePrefabFromObject(mapId: string, objectId: string, opts: { name?: string; category?: string } = {}): string | null {
+  const world = getWorld();
+  const map = findMap(world, mapId);
+  const obj = map?.objects.find((o) => o.id === objectId);
+  if (!map || !obj || obj.kind !== 'object') { toast('先选中一件物件'); return null; }
+  if (isArchitectureObject(obj)) { toast('墙和门洞属于建筑，不能存成普通元件'); return null; }
+  const group = map.groups?.find((g) => g.objectId === objectId);
+  const prefab: ObjectPrefab = {
+    id: uid(),
+    name: (opts.name ?? '').trim() || obj.name || '新元件',
+    icon: obj.icon || '',
+    category: normalizeCategory(opts.category),
+    w: obj.w, h: obj.h, height: obj.height,
+    color: obj.color,
+    states: [...obj.states],
+    createdAt: Date.now(),
+  };
+  if (obj.artHeight != null) prefab.artHeight = obj.artHeight;
+  if (group?.texture) prefab.texture = { ...group.texture };
+  if (obj.shadow) prefab.shadow = { ...obj.shadow };
+  if (obj.blocksWhen) prefab.blocksWhen = [...obj.blocksWhen];
+  if (obj.physical) prefab.physical = { ...obj.physical };
+  if (obj.pushable) prefab.pushable = true;
+  if (obj.heavy) prefab.heavy = true;
+  if (obj.notes) prefab.notes = obj.notes;
+  update((d) => { d.prefabs ??= []; d.prefabs.push(prefab); });
+  return prefab.id;
+}
+
+/** 用地图上的这件物件覆盖元件的外观和尺寸（属性也一起）；已放下的实例不会跟着变。 */
+export function refreshPrefabFromObject(prefabId: string, mapId: string, objectId: string): boolean {
+  const world = getWorld();
+  const map = findMap(world, mapId);
+  const obj = map?.objects.find((o) => o.id === objectId);
+  if (!map || !obj || obj.kind !== 'object' || isArchitectureObject(obj)) return false;
+  if (!world.prefabs?.some((p) => p.id === prefabId)) return false;
+  const group = map.groups?.find((g) => g.objectId === objectId);
+  update((d) => {
+    const p = d.prefabs?.find((x) => x.id === prefabId); if (!p) return;
+    p.w = obj.w; p.h = obj.h; p.height = obj.height; p.color = obj.color;
+    if (obj.icon) p.icon = obj.icon;
+    if (obj.artHeight != null) p.artHeight = obj.artHeight; else delete p.artHeight;
+    if (group?.texture) p.texture = { ...group.texture }; else delete p.texture;
+    if (obj.shadow) p.shadow = { ...obj.shadow }; else delete p.shadow;
+    if (obj.blocksWhen) p.blocksWhen = [...obj.blocksWhen]; else delete p.blocksWhen;
+    if (obj.physical) p.physical = { ...obj.physical }; else delete p.physical;
+    if (obj.pushable) p.pushable = true; else delete p.pushable;
+    if (obj.heavy) p.heavy = true; else delete p.heavy;
+  });
+  return true;
+}
+
+export function setPrefabCategory(prefabId: string, category?: string | null) {
+  const cat = normalizeCategory(category);
+  update((d) => {
+    const p = d.prefabs?.find((x) => x.id === prefabId); if (!p) return;
+    if (cat) p.category = cat; else delete p.category;
+  });
+}
+
+export function renamePrefab(prefabId: string, name: string) {
+  const v = name.trim(); if (!v) return;
+  update((d) => { const p = d.prefabs?.find((x) => x.id === prefabId); if (p) p.name = v.slice(0, 60); });
+}
+
+export function deletePrefab(prefabId: string) {
+  update((d) => { if (d.prefabs) d.prefabs = d.prefabs.filter((x) => x.id !== prefabId); });
+}
+
+/** 放下一件元件：复制一份物件；有贴图就顺手建一个物件贴图组。返回新物件 id。 */
+export function stampPrefab(mapId: string, prefabId: string, x: number, y: number): string | null {
+  const world = getWorld();
+  const map = findMap(world, mapId);
+  const pf = world.prefabs?.find((p) => p.id === prefabId);
+  if (!map || !pf) return null;
+  if (pf.w > map.width || pf.h > map.height) { toast(`「${pf.name}」比这张地图还大（${pf.w}×${pf.h}），放不下`); return null; }
+  const cx = Math.max(0, Math.min(map.width - pf.w, Math.floor(x)));
+  const cy = Math.max(0, Math.min(map.height - pf.h, Math.floor(y)));
+  const o = newObject('object', cx, cy, pf.w, pf.h);
+  o.name = pf.name;
+  o.icon = pf.icon || '';
+  o.height = pf.height;
+  o.color = pf.color;
+  if (pf.artHeight != null) o.artHeight = pf.artHeight;
+  if (pf.states?.length) { o.states = [...pf.states]; o.state = 0; }
+  if (pf.blocksWhen) o.blocksWhen = [...pf.blocksWhen];
+  if (pf.physical) o.physical = { ...pf.physical };
+  if (pf.pushable) o.pushable = true;
+  if (pf.heavy) o.heavy = true;
+  if (pf.shadow) o.shadow = { ...pf.shadow };
+  if (pf.notes) o.notes = pf.notes;
+  update((d) => {
+    const m = findMap(d, mapId); if (!m) return;
+    m.objects.push(o);
+    if (pf.texture) {
+      m.groups ??= [];
+      const g: CellGroup = { id: uid(), name: `${pf.name}·贴图`, cells: [], objectId: o.id, texture: { ...pf.texture } };
+      m.groups.push(g);
+      g.cells = objectFootprintCells(m.width, m.height, o);
+      const bounds = groupBounds(m.width, g.cells, m.height);
+      if (bounds) g.bounds = bounds;
+    }
+  });
+  return o.id;
+}
+
+/** 贴图归类（单张）。 */
+export function setMediaCategory(mediaId: string, category?: string | null) {
+  const cat = normalizeCategory(category);
+  update((d) => {
+    const m = d.media.find((x) => x.id === mediaId); if (!m) return;
+    if (cat) m.category = cat; else delete m.category;
+  });
+}
+
+/** 一批贴图同一个分类（多选归类用）。 */
+export function setMediaCategoryBulk(ids: readonly string[], category?: string | null) {
+  const cat = normalizeCategory(category);
+  update((d) => {
+    if (!ids.length) return;
+    const set = new Set(ids);
+    for (const m of d.media) if (set.has(m.id)) { if (cat) m.category = cat; else delete m.category; }
   });
 }
 

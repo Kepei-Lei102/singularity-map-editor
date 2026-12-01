@@ -1,7 +1,7 @@
 import { effectiveLayer } from '../scene/vision';
 import { objectEnabled } from '../core/objectData.js';
 import { architectureWalls, architectureDoors, isArchitectureObject, characterPathClear, furnitureSweepBlocked, isSubdivided, tokenPosition, objectRect, anchorFromPoint } from '../scene/architecture';
-import { addArchitectureDoor, addArchitectureWall, eraseArchitecture, moveMapToken, paintFog, paintMaterialCells, paintMaterialSubcells, paintCellGroup, paintTerrainCells, paintTerrainSubcells, toggleArchitectureDoor, nudgeHeight } from '../runtime/actions';
+import { addArchitectureDoor, addArchitectureWall, eraseArchitecture, moveMapToken, paintFog, paintMaterialCells, paintMaterialSubcells, paintCellGroup, paintTerrainCells, paintTerrainSubcells, toggleArchitectureDoor, nudgeHeight, stampPrefab } from '../runtime/actions';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { GameMap, World } from '../core/types';
 import { CS, cellLine, uid } from '../core/util';
@@ -191,7 +191,7 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
     };
   }, [map.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const toCell = (e: React.PointerEvent) => {
+  const toCell = (e: { clientX: number; clientY: number }) => {
     const r = canvas.current!.getBoundingClientRect();
     const sx = e.clientX - r.left, sy = e.clientY - r.top;
     const v = viewRef.current;
@@ -250,6 +250,17 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
 
     const s = getUI();
     if (s.trial?.markMode && onCellClick) { onCellClick(cx, cy); return; }
+    // 物件库里点中的元件：点一下就放一件，放完还留在手上（连着摆一排）。Esc 退出。
+    if (mode !== 'player' && s.pendingPrefab && canEditMap(s)) {
+      const { gx, gy } = toCell(e);
+      const id = stampPrefab(map.id, s.pendingPrefab, Math.floor(gx), Math.floor(gy));
+      if (id) {
+        const p = getWorld().prefabs?.find((x) => x.id === s.pendingPrefab);
+        if (p) toast(`放下「${p.name}」（${p.w}×${p.h}）`);
+        setUI({ selection: { type: 'object', mapId: map.id, id }, tab: 'inspect' });
+      }
+      return;
+    }
     // 平移工具先于任何命中/选择/编辑逻辑；从家具、触发区边框或棋子起拖都一样。
     if (mode !== 'player' && s.tool === 'pan') return startPan();
     const w = mode === 'player' && !s.trial ? world : getWorld();
@@ -595,8 +606,26 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
     <div ref={wrap} className="canvas-wrap">
       <canvas
         ref={canvas}
-        style={{ width: size.w, height: size.h, cursor }}
+        style={{ width: size.w, height: size.h, cursor: mode !== 'player' && canEditMap(ui) && ui.pendingPrefab ? 'copy' : cursor }}
         onPointerDown={onDown}
+        onDragOver={(e) => {
+          if (mode !== 'player' && canEditMap(getUI()) && e.dataTransfer.types.includes('application/x-ts-prefab')) {
+            e.preventDefault(); e.dataTransfer.dropEffect = 'copy';
+          }
+        }}
+        onDrop={(e) => {
+          if (mode === 'player' || !canEditMap(getUI())) return;
+          const id = e.dataTransfer.getData('application/x-ts-prefab');
+          if (!id) return;
+          e.preventDefault();
+          const { gx, gy } = toCell(e);
+          const oid = stampPrefab(map.id, id, Math.floor(gx), Math.floor(gy));
+          const p = getWorld().prefabs?.find((x) => x.id === id);
+          if (oid && p) {
+            toast(`放下「${p.name}」（${p.w}×${p.h}）`);
+            setUI({ selection: { type: 'object', mapId: map.id, id: oid }, tab: 'inspect' });
+          }
+        }}
         onPointerMove={onMove}
         onPointerUp={onUp}
         onPointerCancel={() => { drag.current = null; endBatch(); setPreview(null); }}

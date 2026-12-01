@@ -9,6 +9,7 @@ import { newMap } from '../core/defaults';
 import { cellName, uid } from '../core/util';
 import { Area, Check, Num, Row, Section, Txt } from './fields';
 import { captureRoomReset, resetRoom, saveRoomLayout, deleteRoomLayout, paintFog, nudgeHeight, setHeightArea } from '../runtime/actions';
+import { PrefabPanel } from './PrefabPanel';
 
 /** 框选矩形里的所有格子，按行排好。 */
 const allCellsIn = (r: { x0: number; y0: number; x1: number; y1: number }): [number, number][] => {
@@ -50,6 +51,8 @@ export function Sidebar() {
           </div>
         ))}
       </Section>
+
+      <PrefabPanel />
 
       <Section title="工具">
         <div className="tool-groups">

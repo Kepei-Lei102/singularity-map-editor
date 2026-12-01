@@ -598,3 +598,36 @@ label.check.off { opacity: 0.45; }
 .art-studio.narrow .art-list { width: 200px; }
 .art-studio.narrow .art-slots { width: 340px; }
 .art-warn { color: #e0b170; font-size: 11.5px; line-height: 1.5; margin: 0 0 8px; }
+
+/* ── 左栏「素材索引」：成型的物件 / 贴图归类 / AI 分类 ───────────────── */
+.pf-tabs { display: flex; gap: 6px; margin: 2px 0 8px; }
+.pf-tabs button { flex: 1; background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 4px 0; color: var(--muted); cursor: pointer; font-size: 12px; }
+.pf-tabs button.on { color: var(--accent); border-color: var(--accent); background: #3a3220; }
+.pf-head { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.pf-search { width: 100%; padding: 4px 7px; border-radius: 5px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); font-size: 12px; }
+.pf-cats { max-height: 132px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; padding: 4px; margin-bottom: 8px; }
+.pf-cat { display: flex; justify-content: space-between; align-items: center; gap: 6px; width: 100%; background: transparent; border: 0; color: var(--muted); font-size: 12px; padding: 3px 8px; cursor: pointer; border-radius: 4px; text-align: left; }
+.pf-cat.on { background: #3a3220; color: var(--accent); }
+.pf-count { color: var(--muted); font-size: 11px; flex: none; }
+.pf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; }
+.pf-tile { position: relative; border: 1px solid var(--line); border-radius: 8px; background: var(--panel2); }
+.pf-tile.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.pf-main, .pf-media-tile { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 6px; background: transparent; border: 0; cursor: grab; color: var(--text); text-align: left; border-radius: 8px; }
+.pf-media-tile { cursor: pointer; }
+.pf-thumb { width: 100%; height: 48px; object-fit: contain; background: #14151a; border-radius: 4px; display: block; }
+.pf-thumb-empty { display: flex; align-items: center; justify-content: center; border: 1px dashed var(--line); font-size: 22px; line-height: 48px; }
+.pf-name { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pf-meta { font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pf-edit-btn { position: absolute; top: 2px; right: 2px; background: rgba(0,0,0,.55); border: 0; color: var(--muted); cursor: pointer; padding: 0 5px; border-radius: 4px; font-size: 12px; line-height: 16px; }
+.pf-edit-btn:hover { color: var(--text); }
+.pf-armed { font-size: 11.5px; color: var(--accent); background: #3a3220; border: 1px solid var(--accent); border-radius: 6px; padding: 4px 7px; margin-bottom: 8px; }
+.pf-editor { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.pf-editor-title { font-size: 12px; }
+.pf-editor .inline { display: flex; gap: 6px; flex-wrap: wrap; }
+
+.modal-back { position: fixed; inset: 0; background: rgba(0,0,0,.62); display: flex; align-items: center; justify-content: center; z-index: 80; padding: 16px; }
+.modal { width: min(680px, 94vw); max-height: 84vh; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 20px 60px #0008; }
+.modal textarea { width: 100%; font-family: ui-monospace, Menlo, monospace; font-size: 11px; line-height: 1.45; background: #14151a; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px; resize: vertical; box-sizing: border-box; }
+.pf-ai-context { height: 150px; }
+.pf-ai-reply { height: 110px; }
+.pf-ai-title { font-size: 13px; font-weight: 600; }

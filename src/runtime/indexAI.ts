@@ -1,0 +1,109 @@
+// 「素材索引」的 AI 接口：交给 AI 一份清单（贴图 + 元件，带 id、名字、尺寸、现在的分类），
+// AI 交回一个 JSON：每件东西归到哪个分类。作者粘回来，按 id 应用。
+// 和流程图那套一样：浏览器里不存 API Key，复制清单 / 贴回 JSON 都由作者经手。
+import { getWorld, update } from '../core/store';
+import type { World } from '../core/types';
+import { normalizeCategory } from './actions';
+
+export interface IndexAssignments {
+  media: Record<string, string>;
+  prefabs: Record<string, string>;
+}
+
+/** 现有的分类路径（含中间层），给输入框做候选。 */
+export function collectCategories(w: World): string[] {
+  const out = new Set<string>();
+  const add = (cat?: string) => {
+    if (!cat) return;
+    const parts = cat.split('/');
+    for (let i = 1; i <= parts.length; i++) out.add(parts.slice(0, i).join('/'));
+  };
+  for (const m of w.media) add(m.category);
+  for (const p of w.prefabs ?? []) add(p.category);
+  return [...out].sort((a, b) => a.localeCompare(b, 'zh'));
+}
+
+/** 给 AI 的清单：纯文本说明 + 两段 JSON。 */
+export function buildIndexContext(w: World): string {
+  const cats = collectCategories(w);
+  const media = w.media
+    .filter((m) => m.mime.startsWith('image/'))
+    .map((m) => ({ id: m.id, name: m.name, role: m.role ?? null, size: m.w && m.h ? `${m.w}×${m.h}` : null, category: m.category ?? '' }));
+  const prefabs = (w.prefabs ?? []).map((p) => ({ id: p.id, name: p.name, size: `${p.w}×${p.h}`, artHeight: p.artHeight ?? null, category: p.category ?? '' }));
+  return `这是《奇点之后》地图编辑器的素材索引。请帮我给贴图和「成型的物件」分类。
+
+规则：
+- 分类用路径式，层级用 / 隔开，例如 "家具/卧室/床"、"墙面/墙皮"、"地面/砖"。最多三层。
+- 只改 category，不要改名字；一件东西只能有一个分类。
+- 尽量复用下面「已有分类」里的路径；确实没有合适的再新建，新建要短、具体。
+- 不确定的留空字符串 ""（等于未分类），不要瞎猜。
+- 交回一个 JSON，放在一个 \`\`\`json 代码块里，格式：
+  { "media": { "贴图id": "分类路径" }, "prefabs": { "元件id": "分类路径" } }
+  只写你有把握的条目；没提到的就保持原样。
+
+## 已有分类
+${cats.length ? cats.map((c) => `- ${c}`).join('\n') : '（还没有）'}
+
+## 贴图（${media.length} 张）
+\`\`\`json
+${JSON.stringify(media, null, 2)}
+\`\`\`
+
+## 成型的物件（${prefabs.length} 件）
+\`\`\`json
+${JSON.stringify(prefabs, null, 2)}
+\`\`\`
+`;
+}
+
+/** 从回复里抠出 JSON。找不到就返回错误文本。 */
+export function parseIndexReply(text: string): IndexAssignments | { error: string } {
+  const raw = text?.trim() ?? '';
+  if (!raw) return { error: '还没有内容。把 AI 交回的 JSON 贴进来。' };
+  const fence = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const body = (fence ? fence[1] : raw).trim();
+  let data: unknown;
+  try { data = JSON.parse(body); } catch { return { error: '这不是合法的 JSON（检查一下引号、逗号、代码块）。' }; }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return { error: '顶层要是一个对象：{ "media": {...}, "prefabs": {...} }。' };
+  const src = data as { media?: unknown; prefabs?: unknown };
+  const clean = (v: unknown): Record<string, string> => {
+    const out: Record<string, string> = {};
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
+    for (const [id, cat] of Object.entries(v as Record<string, unknown>)) {
+      if (typeof cat === 'string') out[id] = cat;
+    }
+    return out;
+  };
+  const media = clean(src.media);
+  const prefabs = clean(src.prefabs);
+  if (!Object.keys(media).length && !Object.keys(prefabs).length) return { error: '没读到任何分类：media / prefabs 里至少要有一条 { "id": "分类" }。' };
+  return { media, prefabs };
+}
+
+/** 按 id 应用分类；不认识的 id 会列出来，不动世界。 */
+export function applyIndexReply(a: IndexAssignments): { media: number; prefabs: number; unknown: string[] } {
+  const known = getWorld();
+  const mediaIds = new Set(known.media.map((m) => m.id));
+  const prefabIds = new Set((known.prefabs ?? []).map((p) => p.id));
+  const unknown: string[] = [];
+  for (const id of Object.keys(a.media)) if (!mediaIds.has(id)) unknown.push(`贴图 ${id}`);
+  for (const id of Object.keys(a.prefabs)) if (!prefabIds.has(id)) unknown.push(`元件 ${id}`);
+  const mediaMap = new Map(Object.entries(a.media).map(([id, cat]) => [id, normalizeCategory(cat)]));
+  const prefabMap = new Map(Object.entries(a.prefabs).map(([id, cat]) => [id, normalizeCategory(cat)]));
+  let media = 0, prefabs = 0;
+  update((d) => {
+    for (const m of d.media) {
+      if (!mediaMap.has(m.id)) continue;
+      media++;
+      const cat = mediaMap.get(m.id);
+      if (cat) m.category = cat; else delete m.category;
+    }
+    for (const p of d.prefabs ?? []) {
+      if (!prefabMap.has(p.id)) continue;
+      prefabs++;
+      const cat = prefabMap.get(p.id);
+      if (cat) p.category = cat; else delete p.category;
+    }
+  });
+  return { media, prefabs, unknown };
+}

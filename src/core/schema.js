@@ -955,8 +955,37 @@ export function checkWorld(w, migrated = false) {
     if (m.role !== undefined) oneOf(m.role, ['top', 'front', 'shadow', 'wall', 'floor', 'token'], `media[${i}].role`);
     if (m.w !== undefined) num(m.w, `media[${i}].w`, 1);
     if (m.h !== undefined) num(m.h, `media[${i}].h`, 1);
+    if (m.category !== undefined) {
+      str(m.category, `media[${i}].category`);
+      if (m.category.length > 120) fail(`media[${i}].category`, '最多 120 个字符');
+    }
   });
   unique(w.media, 'media');
+  // 成型的物件库：可选；有就查尺寸、分类、贴图形状。旧工程没有这一项。
+  if (w.prefabs !== undefined) {
+    arr(w.prefabs, 'prefabs').forEach((p, i) => {
+      const at = `prefabs[${i}]`;
+      obj(p, at); id(p.id, `${at}.id`); str(p.name, `${at}.name`); str(p.icon, `${at}.icon`); str(p.color, `${at}.color`);
+      int(p.w, `${at}.w`, 1, MAX_SIDE); int(p.h, `${at}.h`, 1, MAX_SIDE); num(p.height, `${at}.height`, 0, 1000);
+      if (p.category !== undefined) {
+        str(p.category, `${at}.category`);
+        if (p.category.length > 120) fail(`${at}.category`, '最多 120 个字符');
+      }
+      if (p.artHeight !== undefined) num(p.artHeight, `${at}.artHeight`, 0, 1000);
+      if (p.texture !== undefined) textureSpec(p.texture, `${at}.texture`);
+      if (p.shadow !== undefined) {
+        obj(p.shadow, `${at}.shadow`);
+        if (!safeId(p.shadow.mediaId)) fail(`${at}.shadow.mediaId`, `不合法：${JSON.stringify(p.shadow.mediaId)}`);
+        optNum(p.shadow.dx, `${at}.shadow.dx`, -2, 2); optNum(p.shadow.dy, `${at}.shadow.dy`, -2, 2); optNum(p.shadow.h, `${at}.shadow.h`, 0.05, 2);
+      }
+      if (p.states !== undefined) strings(p.states, `${at}.states`);
+      if (p.blocksWhen !== undefined) arr(p.blocksWhen, `${at}.blocksWhen`).forEach((v, j) => int(v, `${at}.blocksWhen[${j}]`, 0, 1000));
+      if (p.physical !== undefined) { obj(p.physical, `${at}.physical`); optBool(p.physical.blocksMove, `${at}.physical.blocksMove`); optBool(p.physical.blocksSight, `${at}.physical.blocksSight`); }
+      optBool(p.pushable, `${at}.pushable`); optBool(p.heavy, `${at}.heavy`); optStr(p.notes, `${at}.notes`);
+      optNum(p.createdAt, `${at}.createdAt`, 0);
+    });
+    unique(w.prefabs, 'prefabs');
+  }
   const mediaIds = new Set(w.media.map((m) => m.id));
   for (const m of w.maps) for (const g of m.groups ?? []) {
     if (g.texture && !mediaIds.has(g.texture.mediaId)) fail(`地图「${m.name}」的贴图组「${g.name}」`, `找不到媒体 ${g.texture.mediaId}`);

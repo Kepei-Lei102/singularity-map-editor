@@ -1,0 +1,200 @@
+// 「成型的物件」库 + 素材索引分类：存为元件、放下、分类、AI 贴回的 JSON。
+import assert from 'node:assert/strict';
+import { after, test } from 'node:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import { build } from 'esbuild';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const temp = await mkdtemp(join(tmpdir(), 'ts-prefab-'));
+const bundle = join(temp, 'editor.cjs');
+await build({
+  stdin: {
+    contents: `export * from './src/core/store';
+export * from './src/core/defaults';
+export * from './src/core/schema.js';
+export * from './src/core/grid';
+export * from './src/runtime/actions';
+export * from './src/runtime/indexAI';
+export { playerWorld } from './src/runtime/hostSession';`,
+    resolveDir: root,
+  },
+  outfile: bundle, bundle: true, platform: 'node', format: 'cjs', logLevel: 'silent',
+});
+const storage = () => { const data = new Map(); return { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: (k) => data.delete(k) }; };
+globalThis.localStorage = storage();
+globalThis.sessionStorage = storage();
+globalThis.location = { search: '', origin: 'http://localhost' };
+globalThis.window = { setTimeout: () => 0, open: () => ({ closed: false, postMessage() {} }), addEventListener() {}, removeEventListener() {} };
+globalThis.BroadcastChannel = class { postMessage() {} };
+globalThis.crypto ??= (await import('node:crypto')).webcrypto;
+const api = createRequire(import.meta.url)(bundle);
+after(() => rm(temp, { recursive: true, force: true }));
+
+const media = (id, role) => ({ id, name: `${id}.png`, mime: 'image/png', size: 100, role, w: 256, h: 384 });
+
+function bedWorld() {
+  const w = api.emptyWorld();
+  w.media = [media('art-bed-top', 'top'), media('art-bed-front', 'front'), media('art-bed-shadow', 'shadow')];
+  const m = w.maps[0];
+  const o = api.newObject('object', 9, 3, 2, 3);
+  o.id = 'o-bed'; o.name = '床'; o.height = 0.6; o.artHeight = 0.6; o.states = ['收起', '展开'];
+  o.blocksWhen = [0]; o.pushable = true;
+  o.shadow = { mediaId: 'art-bed-shadow', dx: 0.1, dy: 0.02, h: 0.35 };
+  m.objects = [o];
+  m.groups = [{
+    id: 'g-bed', name: '床·贴图', objectId: 'o-bed',
+    cells: api.objectFootprintCells(m.width, m.height, o),
+    texture: { mediaId: 'art-bed-top', fit: 'fill', opacity: 1, frontMediaId: 'art-bed-front' },
+  }];
+  return w;
+}
+
+test('存为元件：尺寸、外观、立面、影子、状态、属性一起带走', () => {
+  api.replaceWorld(bedWorld());
+  const id = api.savePrefabFromObject(api.getWorld().maps[0].id, 'o-bed', { category: ' 家具 / 卧室 / 床 ' });
+  assert.ok(id);
+  const p = api.getWorld().prefabs.find((x) => x.id === id);
+  assert.equal(p.name, '床');
+  assert.equal(p.category, '家具/卧室/床');
+  assert.deepEqual([p.w, p.h, p.height, p.artHeight], [2, 3, 0.6, 0.6]);
+  assert.deepEqual(p.texture, { mediaId: 'art-bed-top', fit: 'fill', opacity: 1, frontMediaId: 'art-bed-front' });
+  assert.equal(p.shadow.mediaId, 'art-bed-shadow');
+  assert.deepEqual(p.states, ['收起', '展开']);
+  assert.deepEqual(p.blocksWhen, [0]);
+  assert.equal(p.pushable, true);
+});
+
+test('墙和门洞不能存成普通元件', () => {
+  const w = bedWorld();
+  const wall = api.newObject('object', 1, 1, 2, 1);
+  wall.id = 'o-wall';
+  wall.geometry = { kind: 'wall', a: { x: 3, y: 6 }, b: { x: 9, y: 6 }, thickness: 100, material: 'wall' };
+  w.maps[0].objects.push(wall);
+  api.replaceWorld(w);
+  assert.equal(api.savePrefabFromObject(w.maps[0].id, 'o-wall'), null);
+  assert.equal((api.getWorld().prefabs ?? []).length, 0);
+});
+
+test('放下元件：复制一份物件 + 贴图组，贴到地图边会被夹回界内', () => {
+  api.replaceWorld(bedWorld());
+  const mapId = api.getWorld().maps[0].id;
+  const pid = api.savePrefabFromObject(mapId, 'o-bed');
+  const id = api.stampPrefab(mapId, pid, 999, 999);
+  assert.ok(id && id !== 'o-bed');
+  const w = api.getWorld();
+  const m = w.maps[0];
+  const o = m.objects.find((x) => x.id === id);
+  assert.equal(o.name, '床');
+  assert.deepEqual([o.x, o.y, o.w, o.h], [m.width - 2, m.height - 3, 2, 3]);
+  assert.equal(o.artHeight, 0.6);
+  const g = m.groups.find((x) => x.objectId === id);
+  assert.ok(g);
+  assert.deepEqual(g.texture, { mediaId: 'art-bed-top', fit: 'fill', opacity: 1, frontMediaId: 'art-bed-front' });
+  // 物件贴图组按小格铺：2×3 大格 = 54 个小格
+  assert.equal(g.cells.length, 2 * 3 * 9);
+  assert.ok(g.bounds);
+
+  // 负坐标夹到 0,0
+  const id2 = api.stampPrefab(mapId, pid, -5, -5);
+  const o2 = api.getWorld().maps[0].objects.find((x) => x.id === id2);
+  assert.deepEqual([o2.x, o2.y], [0, 0]);
+});
+
+test('比地图还大的元件不放下（不然会有一半在界外）', () => {
+  const w = bedWorld();
+  w.prefabs = [{ id: 'pf-huge', name: '巨柜', icon: '', color: '#888', w: 40, h: 3, height: 1 }];
+  api.replaceWorld(w);
+  const mapId = api.getWorld().maps[0].id;
+  assert.equal(api.stampPrefab(mapId, 'pf-huge', 1, 1), null);
+  assert.equal(api.getWorld().maps[0].objects.length, 1);
+});
+
+test('已放下的实例是快照：改它不动库；用「刷新」才更新库', () => {
+  api.replaceWorld(bedWorld());
+  const mapId = api.getWorld().maps[0].id;
+  const pid = api.savePrefabFromObject(mapId, 'o-bed');
+  const id = api.stampPrefab(mapId, pid, 2, 2);
+  api.update((d) => {
+    const o = d.maps[0].objects.find((x) => x.id === id);
+    o.w = 4; o.name = '大床';
+    const g = d.maps[0].groups.find((x) => x.objectId === id);
+    g.texture.mediaId = 'art-bed-front';
+  });
+  const p = api.getWorld().prefabs.find((x) => x.id === pid);
+  assert.deepEqual([p.w, p.name, p.texture.mediaId], [2, '床', 'art-bed-top']);
+
+  assert.equal(api.refreshPrefabFromObject(pid, mapId, id), true);
+  const p2 = api.getWorld().prefabs.find((x) => x.id === pid);
+  // 刷新只带外观/尺寸/属性，名字还是库里那个（避免把作者起的名覆盖掉）
+  assert.deepEqual([p2.w, p2.name, p2.texture.mediaId], [4, '床', 'art-bed-front']);
+});
+
+test('分类路径：去空格/首尾斜杠，空串等于未分类，中间层也算已有分类', () => {
+  assert.equal(api.normalizeCategory(' 墙面 / 墙皮 / '), '墙面/墙皮');
+  assert.equal(api.normalizeCategory('   '), undefined);
+  assert.equal(api.normalizeCategory(null), undefined);
+
+  const w = bedWorld();
+  w.media[0].category = '墙面/墙皮';
+  w.prefabs = [{ id: 'pf-1', name: '床', icon: '', color: '#b08968', w: 2, h: 3, height: 0.6, category: '家具/卧室/床' }];
+  api.replaceWorld(w);
+  assert.deepEqual(api.collectCategories(api.getWorld()), ['家具', '家具/卧室', '家具/卧室/床', '墙面', '墙面/墙皮']);
+
+  api.setPrefabCategory('pf-1', ''); // 清空
+  api.setMediaCategory('art-bed-top', '地面/砖');
+  const cats = api.collectCategories(api.getWorld());
+  assert.ok(!cats.includes('家具/卧室/床'));
+  assert.ok(cats.includes('地面/砖'));
+});
+
+test('AI：清单带 id 和现有分类；贴回 JSON 能应用，未知 id 会报出来', () => {
+  const w = bedWorld();
+  w.media[0].category = '地面/砖';
+  api.replaceWorld(w);
+  const mapId = api.getWorld().maps[0].id;
+  const pid = api.savePrefabFromObject(mapId, 'o-bed');
+
+  const ctx = api.buildIndexContext(api.getWorld());
+  assert.ok(ctx.includes('art-bed-top'));
+  assert.ok(ctx.includes('地面/砖'));
+  assert.ok(ctx.includes(pid));
+
+  const bad = api.parseIndexReply('不是 JSON');
+  assert.ok('error' in bad);
+  const parsed = api.parseIndexReply('```json\n{ "media": { "art-bed-top": " 地面 / 木地板 " }, "prefabs": { "' + pid + '": "家具/卧室/床", "ghost": "家具" } }\n```');
+  assert.ok(!('error' in parsed));
+  const r = api.applyIndexReply(parsed);
+  assert.deepEqual([r.media, r.prefabs], [1, 1]);
+  assert.deepEqual(r.unknown, ['元件 ghost']);
+  const after = api.getWorld();
+  assert.equal(after.media.find((m) => m.id === 'art-bed-top').category, '地面/木地板');
+  assert.equal(after.prefabs.find((p) => p.id === pid).category, '家具/卧室/床');
+});
+
+test('工程校验：带元件库的工程能过；坏元件会被拦下', () => {
+  api.replaceWorld(bedWorld());
+  const mapId = api.getWorld().maps[0].id;
+  api.savePrefabFromObject(mapId, 'o-bed', { category: '家具/卧室/床' });
+  api.checkWorld(api.getWorld());
+
+  const broken = structuredClone(api.getWorld());
+  broken.prefabs[0].w = 0;
+  assert.throws(() => api.checkWorld(broken), /prefabs\[0\]\.w/);
+
+  const longCat = structuredClone(api.getWorld());
+  longCat.prefabs[0].category = '家'.repeat(121);
+  assert.throws(() => api.checkWorld(longCat), /category/);
+});
+
+test('玩家载荷不带物件库（那是主持人的内容）', () => {
+  api.replaceWorld(bedWorld());
+  const mapId = api.getWorld().maps[0].id;
+  api.savePrefabFromObject(mapId, 'o-bed');
+  api.setUI({ mapId });
+  const payload = api.playerWorld(api.getWorld(), mapId);
+  assert.deepEqual(payload.prefabs, []);
+});

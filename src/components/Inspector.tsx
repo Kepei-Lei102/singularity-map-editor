@@ -11,7 +11,7 @@ import {
   deleteMap, duplicateMap, fillEmptyCells, findMap, giveMapKnowledge, reshapeMaps, setVisionMode, findObj, fireAttach, hideSecret, itemsAt, jumpTo, resizeMap, revealSecret,
   revealObjectIdentity, hideObjectIdentity, sameSel, setObjectEnabled, setObjectState, setObjectStates, resetRoom, applyRoomLayout, moveSlidingObject, deleteMapObject,
   addCellGroup, deleteCellGroup, renameCellGroup, setCellGroupTexture, setCellGroupFit, setCellGroupTile, setCellGroupOpacity, setCellGroupZ, setObjectTexture, clearObjectTexture, offerDeleteOrphanBlob,
-  applyObjectLook, copyObjectLook, setObjectFrontTexture,
+  applyObjectLook, copyObjectLook, setObjectFrontTexture, savePrefabFromObject,
 } from '../runtime/actions';
 import { imageDims, dimsLabel, fitsSlot, ROLE_LABEL, SLOT_LABEL, slotProblem, type MediaSlot } from '../runtime/mediaSlot';
 import { checkSlidingMove, seesSlidingObject, slidingPuzzleForObject } from '../scene/sliding';
@@ -549,7 +549,13 @@ export function ObjectInspector({ world, mapId, o, ui }: { world: World; mapId: 
   return (
     <>
       <Section title={isZone ? '触发区' : '物件'} extra={edit && (
-        <button className="danger small" onClick={() => deleteMapObject(mapId, o.id)}>删除</button>
+        <span className="inline">
+          {!isZone && !architecture && (
+            <button className="small" title="把尺寸、外观和常用属性存成「成型的物件」，以后从左边拖出来"
+              onClick={() => { if (savePrefabFromObject(mapId, o.id)) toast('已存进物件库'); }}>存进物件库</button>
+          )}
+          <button className="danger small" onClick={() => deleteMapObject(mapId, o.id)}>删除</button>
+        </span>
       )}>
         {edit && !ui.trial && <Check label="启用物件" value={o.enabled !== false} onChange={(v) => {
           const error = setObjectEnabled(mapId, o.id, v);

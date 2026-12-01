@@ -208,6 +208,32 @@ export interface MapObject {
   media: MediaAttach[];
 }
 
+/** 一个「成型的物件」：尺寸、外观、常用属性打包好，放下时复制一份（不是引用）。 */
+export interface ObjectPrefab {
+  id: Id;
+  name: string;
+  icon: string;
+  /** 路径式分类：'家具/卧室/床'。空/不写 = 未分类。 */
+  category?: string;
+  w: number;
+  h: number;
+  /** 物理高度（米），和 MapObject.height 同义。 */
+  height: number;
+  /** 假俯视画多高（格）；不写就按 height 换算。 */
+  artHeight?: number;
+  color: string;
+  /** 顶视图 + 立面图 + 铺法 + 不透明度，和 map.groups 里的物件贴图同形。 */
+  texture?: TextureSpec;
+  shadow?: ShadowSpec;
+  states?: string[];
+  blocksWhen?: number[];
+  physical?: { blocksMove?: boolean; blocksSight?: boolean };
+  pushable?: boolean;
+  heavy?: boolean;
+  notes?: string;
+  createdAt?: number;
+}
+
 export interface RoomObjectSnapshot { id: Id; x: number; y: number; state: number; enabled?: boolean; anchor?: Point }
 export interface RoomLayout { id: Id; name: string; description?: string; interactive?: boolean; objects: RoomObjectSnapshot[]; doors?: { id: Id; open: boolean }[] }
 
@@ -562,6 +588,8 @@ export interface MediaMeta {
   role?: MediaRole; // 用途；缺省 = 没标，什么位置都能用
   w?: number; // 图片像素宽（导入时解出来的，只用来提示比例）
   h?: number;
+  /** 索引分类，路径式：'墙面/墙皮'。空/不写 = 未分类。上千张图靠它找。 */
+  category?: string;
 }
 
 /** 玩家在地图上做的标记：随时间淡去；别人要站得离做标记的人很近才看得到。 */
@@ -929,6 +957,8 @@ export interface World {
   /** 最近发生过的物理事件（按时间正序，只留最近 EVENT_CAP 条）。 */
   events?: PhysicalEvent[];
   media: MediaMeta[];
+  /** 「成型的物件」库：摆好一件存成元件，以后从左边拖出来。跟着工程走，导出 zip 一起带走。 */
+  prefabs?: ObjectPrefab[];
   session: number;
   playerMapId: Id | null;
   visionMode: 'shared' | 'individual' | 'grouped';
