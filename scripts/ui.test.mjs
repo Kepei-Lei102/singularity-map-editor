@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,6 +27,7 @@ await build({
       export const useEffect = () => {};
       export const useLayoutEffect = () => {};
       export const useSyncExternalStore = (_, get) => get();
+      export const useId = () => 'test-id';
       export const useMemo = (fn) => fn();
       export const memo = (component) => component;
     ` }));
@@ -916,4 +917,33 @@ test('组合模板/元件库变化会让画布重渲染（否则 ghost 预览拿
   const withPrefab = { ...w, prefabs: [{ id: 'p', name: '元件', w: 1, h: 1 }] };
   assert.equal(api.sameCanvasInputs(base, { ...base, world: withCombo }), false);
   assert.equal(api.sameCanvasInputs(base, { ...base, world: withPrefab }), false);
+});
+
+
+test('0.4.3 UI 契约：组合平级标签、24px 点击目标、焦点环和 1120 断点', async () => {
+  const [css, sidebar, inspector, prefab, app, fields] = await Promise.all([
+    readFile(join(root, 'src/styles.css'), 'utf8'),
+    readFile(join(root, 'src/components/Sidebar.tsx'), 'utf8'),
+    readFile(join(root, 'src/components/Inspector.tsx'), 'utf8'),
+    readFile(join(root, 'src/components/PrefabPanel.tsx'), 'utf8'),
+    readFile(join(root, 'src/App.tsx'), 'utf8'),
+    readFile(join(root, 'src/components/fields.tsx'), 'utf8'),
+  ]);
+  assert.match(css, /:focus-visible/);
+  assert.match(css, /min-height: 24px/);
+  assert.match(css, /@media \(max-width: 1120px\)/);
+  assert.match(css, /\.side-wrap \{ max-width: 200px; \}/);
+  assert.match(css, /\.right \{ max-width: 300px; \}/);
+  assert.match(css, /\.map-list \{ max-height: 240px/);
+  assert.match(css, /white-space: normal; max-width: calc\(100% - 20px\)/);
+  assert.match(sidebar, /<div className="map-list">/);
+  assert.match(sidebar, /<button key=\{m\.id\} type="button" className=\{`map-item/);
+  assert.match(sidebar, /<button key=\{n\.label \+ n\.id\} type="button" className=\{`stack-row/);
+  assert.match(inspector, /<button key=\{i\} type="button" className=\{`stack-row/);
+  assert.match(prefab, /useState<'object' \| 'media' \| 'combo'>/);
+  assert.match(prefab, /renameCombo\(comboEditing\.id/);
+  assert.match(prefab, /comboDelete === c\.id/);
+  assert.match(prefab, /<details className="empty-fold">/);
+  assert.match(app, /if \(e\.key === 'Escape' && closeTopModal\(\)\)/);
+  assert.match(fields, /role="group" aria-labelledby/);
 });

@@ -12,7 +12,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const temp = await mkdtemp(join(tmpdir(), 'ts-group-edit-'));
 const bundle = join(temp, 'group.cjs');
 await build({
-  stdin: { contents: `export * from './src/runtime/actions'; export * from './src/core/store'; export * from './src/core/defaults'; export * from './src/core/schema';`, resolveDir: root },
+  stdin: { contents: `export * from './src/runtime/actions'; export * from './src/core/store'; export * from './src/core/defaults'; export * from './src/core/schema'; export * from './src/core/modalStack';`, resolveDir: root },
   outfile: bundle, bundle: true, platform: 'node', format: 'cjs', logLevel: 'silent',
 });
 const storage = () => { const d = new Map(); return { getItem: (k) => d.get(k) ?? null, setItem: (k, v) => d.set(k, v), removeItem: (k) => d.delete(k) }; };
@@ -380,4 +380,205 @@ test('滑块棋盘的块不能通过整组对齐挪动', () => {
   api.replaceWorld(w);
   assert.equal(api.alignObjects(m.id, ['a', 'b'], 'left'), 0);
   assert.deepEqual(api.getWorld().maps[0].objects.map((o) => o.x), [1, 3]);
+});
+
+test('整组旋转 90°：家具宽高交换，墙门跟着转，回退一步', () => {
+  const w = api.emptyWorld();
+  const m = w.maps[0];
+  m.objects = [
+    { ...api.newObject('object', 1, 1, 2, 1), id: 'o1', name: '柜子' },
+    { ...api.newObject('object', 5, 1, 2, 1), id: 'o2', name: '柜子2' },
+  ];
+  api.replaceWorld(w);
+  const cur = api.getWorld().maps[0];
+  assert.equal(api.transformObjects(cur.id, ['o1', 'o2'], 1, false), 2);
+  const after = api.getWorld().maps[0];
+  const o1 = after.objects.find((x) => x.id === 'o1');
+  const o2 = after.objects.find((x) => x.id === 'o2');
+  assert.deepEqual({ x: o1.x, y: o1.y, w: o1.w, h: o1.h }, { x: 1, y: 1, w: 1, h: 2 });
+  assert.deepEqual({ x: o2.x, y: o2.y, w: o2.w, h: o2.h }, { x: 1, y: 5, w: 1, h: 2 });
+  api.undo();
+  const back = api.getWorld().maps.find((x) => x.id === m.id);
+  assert.deepEqual({ x: back.objects.find((o) => o.id === 'o1').x, w: back.objects.find((o) => o.id === 'o1').w }, { x: 1, w: 2 });
+});
+
+test('整组镜像后脚印回到整格，会拿掉旧 anchor；需要时给新的', () => {
+  const w = api.emptyWorld();
+  const m = w.maps[0];
+  m.objects = [
+    { ...api.newObject('object', 1, 1, 1, 1), id: 'a', name: 'A' },
+    { ...api.newObject('object', 3, 1, 1, 1), id: 'b', name: 'B', anchor: { x: 1, y: 0 } },
+  ];
+  api.replaceWorld(w);
+  assert.equal(api.transformObjects(api.getWorld().maps[0].id, ['a', 'b'], 0, true), 2);
+  const a = api.getWorld().maps[0].objects.find((o) => o.id === 'a');
+  const b = api.getWorld().maps[0].objects.find((o) => o.id === 'b');
+  assert.deepEqual({ x: b.x, y: b.y, w: b.w, h: b.h }, { x: 1, y: 1, w: 1, h: 1 });
+  assert.equal(b.anchor, undefined);
+  assert.deepEqual({ x: a.x, y: a.y, anchor: a.anchor }, { x: 3, y: 1, anchor: { x: 1, y: 0 } });
+});
+
+test('整组镜像左右换位，墙门一起转；门洞 offset 不动', () => {
+  const w = api.emptyWorld();
+  const m = w.maps[0];
+  m.objects = [
+    { ...api.newObject('object', 1, 1, 2, 1), id: 'a', name: '柜子 A' },
+    { ...api.newObject('object', 5, 1, 2, 1), id: 'b', name: '柜子 B' },
+  ];
+  api.replaceWorld(w);
+  const cur = api.getWorld().maps[0];
+  assert.equal(api.transformObjects(cur.id, ['a', 'b'], 0, true), 2);
+  const now = api.getWorld().maps[0];
+  assert.equal(now.objects.find((o) => o.id === 'a').x, 5);
+  assert.equal(now.objects.find((o) => o.id === 'b').x, 1);
+
+  const w2 = api.emptyWorld();
+  const m2 = w2.maps[0];
+  m2.objects = [
+    { ...api.newObject('object', 1, 6, 3, 1), id: 'wall', name: '墙', geometry: { kind: 'wall', a: { x: 3, y: 18 }, b: { x: 12, y: 18 }, material: 'wall', thickness: 100 } },
+    { ...api.newObject('object', 2, 1, 1, 1), id: 'door', name: '门', opening: { wallId: 'wall', offset: 3, width: 3, openStates: [0] } },
+  ];
+  api.replaceWorld(w2);
+  const cur2 = api.getWorld().maps[0];
+  // 只选门也会自动带父墙。
+  assert.equal(api.transformObjects(cur2.id, ['door'], 1, false), 2);
+  const after = api.getWorld().maps[0];
+  const wall = after.objects.find((o) => o.id === 'wall');
+  const door = after.objects.find((o) => o.id === 'door');
+  assert.deepEqual(wall.geometry, { kind: 'wall', a: { x: 3, y: 18 }, b: { x: 3, y: 27 }, material: 'wall', thickness: 100 });
+  assert.deepEqual(door.opening, { wallId: 'wall', offset: 3, width: 3, openStates: [0] });
+  assert.deepEqual({ x: wall.x, y: wall.y, w: wall.w, h: wall.h }, { x: 1, y: 6, w: 1, h: 3 });
+  assert.deepEqual({ x: door.x, y: door.y }, { x: 1, y: 7 });
+});
+
+test('整组旋转放不下地图就整批不动', () => {
+  const w = api.emptyWorld();
+  const m = w.maps[0];
+  m.objects = [
+    { ...api.newObject('object', 0, 0, 10, 10), id: 'big1' },
+    { ...api.newObject('object', 10, 0, 10, 10), id: 'big2' },
+  ];
+  api.replaceWorld(w);
+  const cur = api.getWorld().maps[0];
+  assert.equal(api.transformObjects(cur.id, ['big1', 'big2'], 1, false), 0);
+  assert.equal(api.getWorld().maps[0].objects.find((o) => o.id === 'big1').x, 0);
+});
+
+test('复制/粘贴会换线索和媒体挂载 id，剪贴板绑定工程', () => {
+  const w = api.emptyWorld();
+  const m = w.maps[0];
+  w.media = [
+    { id: 'm1', name: '图一', key: 'k1', w: 16, h: 16 },
+    { id: 'm2', name: '图二', key: 'k2', w: 16, h: 16 },
+  ];
+  m.objects = [{
+    ...api.newObject('object', 1, 1, 1, 1), id: 'src', name: '柜子',
+    secrets: [{ id: 'secret-old', label: '线索', check: '', kind: 'auto', range: 1, tiers: { crit: '', success: '', fail: '', fumble: '' } }],
+    media: [{ id: 'attach-old', mediaId: 'm1', label: '响声', trigger: 'enter', broadcast: true, once: true }],
+    shadow: { mediaId: 'm2' },
+  }];
+  api.replaceWorld(w);
+  const cur = api.getWorld().maps[0];
+  assert.equal(api.copyObjectsToClipboard(cur.id, ['src']), 1);
+  const ids = api.pasteObjectsFromClipboard(cur.id, 5, 1);
+  assert.ok(Array.isArray(ids) && ids.length === 1);
+  const pasted = api.getWorld().maps[0].objects.find((o) => o.id === ids[0]);
+  assert.notEqual(pasted.secrets[0].id, 'secret-old');
+  assert.notEqual(pasted.media[0].id, 'attach-old');
+  assert.equal(pasted.shadow.mediaId, 'm2');
+  const ids2 = api.pasteObjectsFromClipboard(cur.id, 8, 1);
+  const pasted2 = api.getWorld().maps[0].objects.find((o) => o.id === ids2[0]);
+  assert.notEqual(pasted2.secrets[0].id, pasted.secrets[0].id);
+
+  // 换工程后旧剪贴板不能再贴；重新复制一次才恢复。
+  api.replaceWorld(api.emptyWorld());
+  const other = api.getWorld().maps[0];
+  const refused = api.pasteObjectsFromClipboard(other.id, 1, 1);
+  assert.equal(refused.error, '剪贴板来自另一个工程；切回来或重新复制一次再贴');
+  assert.equal(api.hasObjectClipboard(), false);
+});
+
+test('删媒体清掉顶图、立面、影子、记忆和元件里的引用', () => {
+  const w = api.emptyWorld();
+  const m = w.maps[0];
+  w.media = [{ id: 'm1', name: '图一', key: 'k1', w: 16, h: 16 }, { id: 'm2', name: '图二', key: 'k2', w: 16, h: 16 }];
+  const o = {
+    ...api.newObject('object', 1, 1, 1, 1), id: 'o', name: '柜子',
+    media: [{ id: 'a1', mediaId: 'm1', label: '', trigger: 'enter', broadcast: false, once: false }],
+    shadow: { mediaId: 'm1' },
+  };
+  m.objects = [o];
+  m.groups = [
+    { id: 'g1', name: '顶图组', cells: [0], texture: { mediaId: 'm1', frontMediaId: 'm1' } },
+    { id: 'g2', name: '只立面', cells: [1], texture: { mediaId: 'm2', frontMediaId: 'm1' } },
+  ];
+  m.seen.objects = [{ id: 'seen', name: '记得', icon: '', color: '#fff', x: 1, y: 1, w: 1, h: 1, height: 1, stateLabel: null, texture: { mediaId: 'm1', frontMediaId: 'm1' } }];
+  m.seen.groups = [{ id: 'sg', name: '记得组', cells: [0], texture: { mediaId: 'm1' } }];
+  m.views = { pc: { fog: [], seen: { cells: [], objects: [{ ...m.seen.objects[0], id: 'vseen' }], groups: [{ ...m.seen.groups[0], id: 'vg' }] } } };
+  w.prefabs = [{ id: 'p', name: '元件', icon: '', w: 1, h: 1, height: 1, color: '#fff', texture: { mediaId: 'm1' }, shadow: { mediaId: 'm1' } }];
+  w.combos = [{ id: 'c', name: '组合', w: 1, h: 1, objects: [{ ...o, id: 'co' }], groups: [{ id: 'cg', name: '组合组', cells: [0], texture: { mediaId: 'm1', frontMediaId: 'm1' } }] }];
+  w.materials[0].texture = 'm1';
+
+  // 纯清理函数直接跑在普通对象上：绕开 withVision 重算记忆，才能检查每个记忆槽位。
+  api.clearMediaReferences(w, 'm1');
+  const obj = w.maps[0].objects.find((x) => x.id === 'o');
+  assert.equal(obj.media.length, 0);
+  assert.equal(obj.shadow, undefined);
+  const g1 = w.maps[0].groups.find((g) => g.id === 'g1');
+  const g2 = w.maps[0].groups.find((g) => g.id === 'g2');
+  assert.equal(g1.texture, undefined);
+  assert.equal(g2.texture.mediaId, 'm2');
+  assert.equal(g2.texture.frontMediaId, undefined);
+  assert.equal(w.maps[0].seen.objects[0].texture, undefined);
+  assert.equal(w.maps[0].seen.groups[0].texture, undefined);
+  assert.equal(w.maps[0].views.pc.seen.objects[0].texture, undefined);
+  assert.equal(w.maps[0].views.pc.seen.groups[0].texture, undefined);
+  assert.equal(w.prefabs[0].texture, undefined);
+  assert.equal(w.prefabs[0].shadow, undefined);
+  assert.equal(w.combos[0].objects[0].shadow, undefined);
+  assert.equal(w.combos[0].groups[0].texture, undefined);
+  assert.equal(w.materials[0].texture, undefined);
+  assert.deepEqual(w.media.map((x) => x.id), ['m2']);
+});
+
+test('组合模板可以改名；空名字不动', () => {
+  const w = api.emptyWorld();
+  w.combos = [{ id: 'c', name: '旧组合', w: 1, h: 1, objects: [] }];
+  api.replaceWorld(w);
+  assert.equal(api.renameCombo('c', '  新组合  '), true);
+  assert.equal(api.getWorld().combos[0].name, '新组合');
+  assert.equal(api.renameCombo('c', '   '), false);
+  assert.equal(api.getWorld().combos[0].name, '新组合');
+});
+
+test('删组合模板只删模板，地图上已放的实例不动', () => {
+  const w = api.emptyWorld();
+  w.combos = [{ id: 'c', name: '组合', w: 1, h: 1, objects: [] }];
+  w.maps[0].objects = [{ ...api.newObject('object', 2, 2, 1, 1), id: 'placed' }];
+  api.replaceWorld(w);
+  assert.equal(api.deleteCombo('c'), true);
+  assert.equal(api.getWorld().combos.length, 0);
+  assert.equal(api.getWorld().maps[0].objects.some((o) => o.id === 'placed'), true);
+  assert.equal(api.deleteCombo('c'), false);
+});
+
+
+test('Esc 只关最上面那层弹窗，关完才轮到下一层', () => {
+  const closed = [];
+  const aOff = api.registerModal(() => closed.push('a'));
+  const bOff = api.registerModal(() => closed.push('b'));
+  assert.equal(api.closeTopModal(), true);
+  assert.deepEqual(closed, ['b']);
+  bOff();
+  assert.equal(api.closeTopModal(), true);
+  assert.deepEqual(closed, ['b', 'a']);
+  aOff();
+  assert.equal(api.closeTopModal(), false);
+  const cOff = api.registerModal(() => closed.push('c'));
+  const dOff = api.registerModal(() => closed.push('d'));
+  dOff();
+  assert.equal(api.closeTopModal(), true);
+  assert.deepEqual(closed, ['b', 'a', 'c']);
+  cOff();
+  assert.equal(api.closeTopModal(), false);
 });

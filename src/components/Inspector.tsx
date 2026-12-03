@@ -11,7 +11,7 @@ import {
   deleteMap, duplicateMap, fillEmptyCells, findMap, giveMapKnowledge, reshapeMaps, setVisionMode, findObj, fireAttach, hideSecret, itemsAt, jumpTo, resizeMap, revealSecret,
   revealObjectIdentity, hideObjectIdentity, sameSel, setObjectEnabled, setObjectState, setObjectStates, resetRoom, applyRoomLayout, moveSlidingObject, deleteMapObject,
   addCellGroup, deleteCellGroup, renameCellGroup, setCellGroupTexture, setCellGroupFit, setCellGroupTile, setCellGroupOpacity, setCellGroupZ, setObjectTexture, clearObjectTexture, offerDeleteOrphanBlob,
-  applyObjectLook, copyObjectLook, setObjectFrontTexture, savePrefabFromObject, copyObjectsToClipboard, hasObjectClipboard, pasteObjectsFromClipboard, alignObjects, setObjectsHeight, setObjectsColor, deleteMapObjects,
+  applyObjectLook, copyObjectLook, setObjectFrontTexture, savePrefabFromObject, copyObjectsToClipboard, hasObjectClipboard, pasteObjectsFromClipboard, alignObjects, setObjectsHeight, setObjectsColor, deleteMapObjects, transformObjects,
 } from '../runtime/actions';
 import { imageDims, dimsLabel, fitsSlot, ROLE_LABEL, SLOT_LABEL, slotProblem, type MediaSlot } from '../runtime/mediaSlot';
 import { checkSlidingMove, seesSlidingObject, slidingPuzzleForObject } from '../scene/sliding';
@@ -302,10 +302,11 @@ function StackList({ world, map, ui }: { world: World; map: GameMap; ui: UIState
   return (
     <Section title={`${cellName(p.x, p.y)} 这一格有 ${items.length} 样东西`}>
       {items.map((it, i) => (
-        <div key={i} className={`stack-row ${sameSel(it.sel, ui.selection) ? 'on' : ''}`}
+        <button key={i} type="button" className={`stack-row ${sameSel(it.sel, ui.selection) ? 'on' : ''}`}
+          aria-pressed={sameSel(it.sel, ui.selection)}
           onClick={() => setUI({ selection: it.sel })}>
           <span>{it.label}</span><span className="muted">{it.kind}</span>
-        </div>
+        </button>
       ))}
       <div className="hint">在地图上同一格再点一下，也会依次切换。</div>
     </Section>
@@ -511,6 +512,11 @@ export function BatchObjectsPanel({ world, mapId, ids, primaryId, ui }: {
           <button className="small" disabled={picked.length < 3} title={picked.length < 3 ? '至少三件普通物件才能等距' : ''} onClick={() => { const n = alignObjects(mapId, ids, 'hdistribute'); if (n) toast(`水平等距 ${n} 件`); }}>水平等距</button>
           <button className="small" disabled={picked.length < 3} title={picked.length < 3 ? '至少三件普通物件才能等距' : ''} onClick={() => { const n = alignObjects(mapId, ids, 'vdistribute'); if (n) toast(`垂直等距 ${n} 件`); }}>垂直等距</button>
         </div>
+        <div className="btns">
+          <button className="small" onClick={() => transformObjects(mapId, ids, 1, false)}>整组转 90°</button>
+          <button className="small" onClick={() => transformObjects(mapId, ids, 0, true)}>整组镜像</button>
+        </div>
+        <div className="hint">旋转/镜像以整组外框左上角为基准，墙和门会一起带；转完压墙或超出地图会整批不动。</div>
         <Row label="统一高度 (m)"><span className="inline"><Num value={bulkHeight} step={0.1} min={0} onChange={setBulkHeight} />
           <button className="small" onClick={() => { const n = setObjectsHeight(mapId, ids, bulkHeight); toast(n ? `统一高度 ${n} 件` : '没有可改高度的普通物件'); }}>应用</button></span></Row>
         <Row label="统一颜色"><span className="inline"><input type="color" value={bulkColor} onChange={(e) => setBulkColor(e.target.value)} />

@@ -38,18 +38,21 @@ export function Sidebar() {
           setUI({ mapId: m.id, selection: null });
         }}>＋</button>
       )}>
-        {layers.map((layer) => (
-          <div key={layer} className="layer">
-            <div className="layer-name">{layer}</div>
-            {w.maps.filter((m) => m.layer === layer).sort((a, b) => a.floor - b.floor).map((m) => (
-              <div key={m.id} className={`map-item ${m.id === ui.mapId ? 'on' : ''}`}
-                onClick={() => setUI({ mapId: m.id, selection: null })}>
-                <span className="floor">F{m.floor}</span> {m.name}
-                {w.playerMapId === m.id && <span title="玩家正在看">👁</span>}
-              </div>
-            ))}
-          </div>
-        ))}
+        <div className="map-list">
+          {layers.map((layer) => (
+            <div key={layer} className="layer">
+              <div className="layer-name">{layer}</div>
+              {w.maps.filter((m) => m.layer === layer).sort((a, b) => a.floor - b.floor).map((m) => (
+                <button key={m.id} type="button" className={`map-item ${m.id === ui.mapId ? 'on' : ''}`}
+                  aria-pressed={m.id === ui.mapId} title={`${layer} · F${m.floor} · ${m.name}`}
+                  onClick={() => setUI({ mapId: m.id, selection: null })}>
+                  <span className="floor">F{m.floor}</span> {m.name}
+                  {w.playerMapId === m.id && <span title="玩家正在看">👁</span>}
+                </button>
+              ))}
+            </div>
+          ))}
+        </div>
       </Section>
 
       <Section title="工具">
@@ -184,13 +187,14 @@ export function Sidebar() {
       {ui.showNumbers && cur && (
         <Section title="图例">
           {(ui.trial ? playerNumbering(w, { ...cur, ...effectiveLayer(w, cur, ui.trial.players[ui.trial.current]?.pcId ?? '') }, ui.trial.players[ui.trial.current]?.pcId) : numbering(w, cur)).map((n) => (
-            <div key={n.label + n.id} className={`stack-row ${ui.selection && 'id' in ui.selection && ui.selection.id === n.id ? 'on' : ''}`}
+            <button key={n.label + n.id} type="button" className={`stack-row ${ui.selection && 'id' in ui.selection && ui.selection.id === n.id ? 'on' : ''}`}
+              aria-pressed={!!(ui.selection && 'id' in ui.selection && ui.selection.id === n.id)}
               onClick={() => setUI({
                 tab: 'inspect',
                 selection: n.kind === 'conn' ? { type: 'conn', id: n.id } : n.kind === 'token' ? { type: 'token', mapId: cur.id, id: n.id } : { type: 'object', mapId: cur.id, id: n.id },
               })}>
               <span><b className={`num num-${n.kind}`}>{n.label}</b> {n.name}</span><span className="muted">{cellName(n.x, n.y)}</span>
-            </div>
+            </button>
           ))}
         </Section>
       )}

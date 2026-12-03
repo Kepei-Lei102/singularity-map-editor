@@ -22,6 +22,8 @@ import { MediaDock, MediaPanel } from './components/MediaPanel';
 import { PlayerView } from './components/PlayerView';
 import { OnlinePanel } from './components/OnlinePanel';
 import { Splitter, usePanel } from './components/Splitter';
+import { useModalEscape } from './components/useModalEscape';
+import { closeTopModal } from './core/modalStack';
 import { endTrial, startTrial, switchTrialPlayer, toggleMarkMode, trialClick, trialEndTurn, trialMove } from './runtime/trial';
 import { TrialHud } from './components/TrialHud';
 import { TrialEventCard } from './components/TrialEventCard';
@@ -79,6 +81,8 @@ function Editor() {
     setGuide(false);
     if (seen) { try { localStorage.setItem(GUIDE_SEEN, '1'); } catch { /* ignore */ } }
   };
+  useModalEscape(guide, () => closeGuide(true));
+  useModalEscape(!!ui.privateNote, () => setUI({ privateNote: null }));
 
   useEffect(() => { if (map && map.id !== ui.mapId) setUI({ mapId: map.id }); }, [map, ui.mapId]);
   useEffect(() => { autoLoadFromLauncher(); checkDiskTarget(); }, []);
@@ -107,6 +111,8 @@ function Editor() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // 弹窗优先：Esc 先关最上面那层，不继续退试玩/清选择。
+      if (e.key === 'Escape' && closeTopModal()) { e.preventDefault(); return; }
       const typing = (e.target as HTMLElement).closest('input,textarea,select');
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key.toLowerCase() === 'z') {

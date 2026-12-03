@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { toast } from '../core/store';
+import { useModalEscape } from './useModalEscape';
 import { parseVault, unlockVault, vaultInfo } from '../core/vault';
 import type { VaultEnvelope } from '../core/vault';
 
@@ -18,6 +19,7 @@ export function VaultPanel({ onClose }: { onClose: () => void }) {
   const [left, setLeft] = useState(AUTO_CLEAR_SECONDS);
 
   const wipe = () => { setText(''); setPass(''); };
+  useModalEscape(true, () => { wipe(); onClose(); });
 
   // 切到别的标签页就立刻清空
   useEffect(() => {

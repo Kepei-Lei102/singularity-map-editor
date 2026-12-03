@@ -1,11 +1,12 @@
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 
 export function Row({ label, children }: { label: string; children: ReactNode }) {
+  const id = useId();
   return (
-    <label className="row">
-      <span className="row-label">{label}</span>
+    <div className="row" role="group" aria-labelledby={`${id}-label`}>
+      <span className="row-label" id={`${id}-label`}>{label}</span>
       <span className="row-body">{children}</span>
-    </label>
+    </div>
   );
 }
 

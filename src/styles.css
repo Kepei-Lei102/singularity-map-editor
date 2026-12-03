@@ -48,12 +48,15 @@
 html, body, #root { margin: 0; height: 100%; overflow: hidden; }
 button {
   font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line);
-  border-radius: 6px; padding: 4px 10px; cursor: pointer; white-space: nowrap;
+  border-radius: 6px; padding: 4px 10px; cursor: pointer; white-space: nowrap; min-height: 24px;
+}
+:where(button, input, select, textarea, summary, a, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
 }
 button:hover { border-color: #4a4d5a; }
 button.on { background: #3a3220; border-color: var(--accent); color: var(--accent); }
 button.danger { color: var(--danger); }
-button.small { padding: 2px 7px; font-size: 12px; }
+button.small { padding: 3px 8px; font-size: 12px; line-height: 1.15; min-height: 24px; }
 input, textarea, select {
   font: inherit; color: var(--text); background: #14151a; border: 1px solid var(--line);
   border-radius: 5px; padding: 4px 6px; width: 100%; min-width: 0;
@@ -107,7 +110,7 @@ textarea { resize: vertical; }
   background: rgba(20, 20, 26, 0.85); border: 1px solid var(--line); pointer-events: none;
 }
 .map-badge { top: 10px; font-weight: 600; }
-.help { bottom: 10px; color: var(--muted); font-size: 11px; }
+.help { bottom: 10px; right: 10px; color: var(--muted); font-size: 11px; line-height: 1.35; white-space: normal; max-width: calc(100% - 20px); }
 .banner { top: 44px; color: var(--accent); }
 
 .tabs { display: flex; border-bottom: 1px solid var(--line); }
@@ -158,7 +161,8 @@ textarea { resize: vertical; }
 
 .layer { margin-bottom: 6px; }
 .layer-name { color: var(--muted); font-size: 11px; margin: 4px 0 2px; }
-.map-item { padding: 4px 8px; border-radius: 6px; cursor: pointer; display: flex; gap: 6px; align-items: center; }
+.map-list { max-height: 240px; overflow-y: auto; padding-right: 2px; }
+.map-item { width: 100%; min-height: 24px; padding: 4px 8px; border-radius: 6px; border-color: transparent; background: transparent; cursor: pointer; display: flex; gap: 6px; align-items: center; text-align: left; white-space: normal; }
 .map-item:hover { background: var(--panel2); }
 .map-item.on { background: #3a3220; color: var(--accent); }
 .floor { font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 3px; }
@@ -256,7 +260,7 @@ textarea { resize: vertical; }
 }
 .arm .muted { font-size: 13px; line-height: 1.6; }
 
-.stack-row { display: flex; justify-content: space-between; padding: 4px 8px; border-radius: 6px; cursor: pointer; }
+.stack-row { display: flex; justify-content: space-between; width: 100%; min-height: 24px; padding: 4px 8px; border-radius: 6px; border-color: transparent; background: transparent; cursor: pointer; text-align: left; white-space: normal; }
 .stack-row:hover { background: var(--panel2); }
 .stack-row.on { background: #3a3220; color: var(--accent); }
 .badge.warn { color: #ff9f43; border-color: #ff9f43; }
@@ -336,7 +340,7 @@ button.ai { color: #e6c2ff; border-color: #6b4f8c; }
 .splitter { flex: none; width: 7px; position: relative; cursor: col-resize; background: var(--panel); border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
 .splitter:hover { background: #2a2c35; }
 .splitter.closed { cursor: default; width: 14px; }
-.splitter-btn { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 14px; height: 40px; padding: 0;
+.splitter-btn { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 24px; height: 44px; padding: 0;
   font-size: 12px; line-height: 1; border-radius: 4px; background: var(--panel2); color: var(--muted); z-index: 2; }
 .splitter-btn:hover { color: var(--accent); border-color: var(--accent); }
 .fit-btn { position: absolute; top: 24px; right: 10px; z-index: 3; }
@@ -512,11 +516,17 @@ label.check.off { opacity: 0.45; }
 .online-link { display: flex; gap: 4px; align-items: center; margin: 4px 0; }
 .online-link input { flex: 1; min-width: 0; font-size: 11px; padding: 3px 6px; }
 
-@media (max-width: 1100px) {
-  .topbar { flex-wrap: wrap; row-gap: 4px; }
+@media (max-width: 1120px) {
+  .topbar { flex-wrap: wrap; row-gap: 4px; gap: 6px; padding: 5px 8px; }
   .topbar .spacer { display: none; }
   .topbar .muted { display: none; }
   .topbar > select { max-width: 150px; }
+  .topbar .world-name { width: 160px; }
+  .topbar .seg button { padding: 4px 8px; }
+  .side-wrap { max-width: 200px; }
+  .right { max-width: 300px; }
+  .help { font-size: 10px; }
+  .map-badge { max-width: calc(100% - 20px); }
 }
 
 .texture-preview img { display: block; max-width: 100%; max-height: 120px; margin: 4px 0; border-radius: 6px; border: 1px solid var(--line); object-fit: contain; }
@@ -646,7 +656,14 @@ label.check.off { opacity: 0.45; }
 .pf-thumb-empty { display: flex; align-items: center; justify-content: center; border: 1px dashed var(--line); font-size: 22px; line-height: 48px; }
 .pf-name { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pf-meta { font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pf-edit-btn { position: absolute; top: 2px; right: 2px; background: rgba(0,0,0,.55); border: 0; color: var(--muted); cursor: pointer; padding: 0 5px; border-radius: 4px; font-size: 12px; line-height: 16px; }
+.pf-edit-btn { position: absolute; top: 2px; right: 2px; min-width: 24px; min-height: 24px; background: rgba(0,0,0,.55); border: 0; color: var(--muted); cursor: pointer; padding: 0 5px; border-radius: 4px; font-size: 12px; line-height: 16px; }
+.pf-edit-btn.danger { color: var(--danger); }
+.pf-card-actions { position: absolute; top: 2px; right: 2px; display: flex; gap: 2px; }
+.pf-card-actions .pf-edit-btn { position: static; }
+.pf-combo-rename { grid-column: 1 / -1; margin-top: 0; }
+.empty-fold { margin: 6px 0; }
+.empty-fold > summary { cursor: pointer; color: var(--muted); font-size: 12px; min-height: 24px; display: flex; align-items: center; }
+.empty-fold[open] > summary { color: var(--text); }
 .pf-edit-btn:hover { color: var(--text); }
 .pf-armed { font-size: 11.5px; color: var(--accent); background: #3a3220; border: 1px solid var(--accent); border-radius: 6px; padding: 4px 7px; margin-bottom: 8px; }
 .pf-editor { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
