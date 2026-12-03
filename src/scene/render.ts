@@ -2,7 +2,7 @@ import { playerObject, playerSeen } from './identity';
 import { objectEnabled } from '../core/objectData.js';
 import { effectiveLayer, visionMembers } from './vision';
 import { visibleArchitectureGeometry } from '../core/architectureData.js';
-import { isArchitectureObject, clipArchitecture, mergeArchitectureRuns, fogAt, tokenPosition } from './architecture';
+import { isArchitectureObject, clipArchitecture, mergeArchitectureRuns, fogAt, tokenPosition, objectRect } from './architecture';
 import { anyVisible } from './memory';
 import { terrainAtSubcell } from './terrain';
 import { dominantId, fineKeyOf, groupBounds } from '../core/grid';
@@ -1220,13 +1220,47 @@ function drawTokenArt(
   ctx.strokeStyle = '#ffd166';
   const sel = o.selection;
   if (sel?.type === 'object' && sel.mapId === map.id) {
-    // 多选：一组里每一件都描边，淡一点的那圈是主选。
+    // 多选：每件按 anchor 后的真实 1/3 脚印描边；主选实线+四角点，次选细虚线。
+    const rects: Rect[] = [];
     for (const id of sel.ids ?? [sel.id]) {
       const ob = map.objects.find((x) => x.id === id);
       if (!ob || !objectEnabled(map, ob)) continue;
+      const r = objectRect(ob);
+      rects.push(r);
       ctx.save();
-      ctx.globalAlpha = id === sel.id ? 1 : 0.55;
-      ctx.strokeRect(ob.x * CS, ob.y * CS, ob.w * CS, ob.h * CS);
+      if (id === sel.id) {
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = 2.5 / Math.max(view.zoom, 0.5);
+        ctx.strokeRect(r.x * CS, r.y * CS, r.w * CS, r.h * CS);
+        ctx.fillStyle = '#ffd166';
+        const s = 3.5;
+        for (const [x, y] of [[r.x, r.y], [r.x + r.w, r.y], [r.x, r.y + r.h], [r.x + r.w, r.y + r.h]]) {
+          ctx.fillRect(x * CS - s / 2, y * CS - s / 2, s, s);
+        }
+      } else {
+        ctx.globalAlpha = 0.7;
+        ctx.lineWidth = 1.5 / Math.max(view.zoom, 0.5);
+        ctx.setLineDash([4, 3]);
+        ctx.strokeRect(r.x * CS, r.y * CS, r.w * CS, r.h * CS);
+      }
+      ctx.restore();
+    }
+    if ((sel.ids ?? []).length > 1 && rects.length > 1) {
+      const x0 = Math.min(...rects.map((r) => r.x));
+      const y0 = Math.min(...rects.map((r) => r.y));
+      const x1 = Math.max(...rects.map((r) => r.x + r.w));
+      const y1 = Math.max(...rects.map((r) => r.y + r.h));
+      ctx.save();
+      ctx.globalAlpha = 0.7;
+      ctx.strokeStyle = '#f2e8c9';
+      ctx.lineWidth = 1 / Math.max(view.zoom, 0.5);
+      ctx.setLineDash([5, 4]);
+      ctx.strokeRect(x0 * CS, y0 * CS, (x1 - x0) * CS, (y1 - y0) * CS);
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#f2e8c9';
+      ctx.font = '600 10px system-ui, sans-serif';
+      const w = Math.round((x1 - x0) * 10) / 10, h = Math.round((y1 - y0) * 10) / 10;
+      ctx.fillText(`${rects.length} 件 · ${w}×${h}`, x0 * CS + 3, y0 * CS - 4);
       ctx.restore();
     }
   } else if (sel?.type === 'token' && sel.mapId === map.id) {

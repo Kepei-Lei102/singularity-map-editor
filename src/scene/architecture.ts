@@ -32,8 +32,11 @@ export function segmentHitsRect(a: Point, b: Point, r: { x: number; y: number; w
   return true;
 }
 export const architectureBlocksSight = (m: GameMap, a: Point, b: Point) => architectureGeometry(m).some(r => r.blocksSight && segmentHitsRect(a, b, r));
-export function furnitureSweepBlocked(m: GameMap, o: { x: number; y: number; w: number; h: number; anchor?: Point }, x: number, y: number) {
-  const q = objectRect(o), dx = x - o.x, dy = y - o.y;
+export function furnitureSweepBlocked(m: GameMap, o: { x: number; y: number; w: number; h: number; anchor?: Point }, x: number, y: number, anchor: Point | undefined = o.anchor) {
+  // 目标点也要带 anchor：对齐会在整格里换 1/3 偏移，只拿 x/y 算会漏掉实际的斜移。
+  const q = objectRect(o);
+  const t = objectRect({ x, y, w: o.w, h: o.h, anchor });
+  const dx = t.x - q.x, dy = t.y - q.y;
   return architectureGeometry(m).some(r => r.blocksMove && segmentHitsRect({ x: q.x + q.w / 2, y: q.y + q.h / 2 }, { x: q.x + dx + q.w / 2, y: q.y + dy + q.h / 2 }, { x: r.x - q.w / 2 + 1e-8, y: r.y - q.h / 2 + 1e-8, w: r.w + q.w - 2e-8, h: r.h + q.h - 2e-8 }));
 }
 /** 圆形人物沿整条线段扫掠。对轴对齐运动，矩形扩张+圆角精确距离。 */

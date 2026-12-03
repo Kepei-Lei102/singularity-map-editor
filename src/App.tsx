@@ -129,10 +129,14 @@ function Editor() {
       if (mod && !typing && e.key.toLowerCase() === 'v') {
         const ui = getUI();
         if (!canEditMap(ui)) { toast('当前状态不能改地图，先回编辑模式'); return; }
+        const map = findMap(getWorld(), ui.mapId);
+        if (!map) return;
+        // 有目标格就贴那儿；没有目标格就贴当前地图中心，不让 ⌘V 变成一句“先去点一格”。
         const target = ui.selection?.type === 'cell' && ui.selection.mapId === ui.mapId
           ? ui.selection
-          : ui.pick?.mapId === ui.mapId ? ui.pick : null;
-        if (!target) { toast('先在地图上点一个目标格，再粘贴'); return; }
+          : ui.pick?.mapId === ui.mapId
+            ? ui.pick
+            : { mapId: map.id, x: Math.floor(map.width / 2), y: Math.floor(map.height / 2) };
         e.preventDefault();
         const r = pasteObjectsFromClipboard(ui.mapId, target.x, target.y);
         if ('error' in r) toast(r.error);

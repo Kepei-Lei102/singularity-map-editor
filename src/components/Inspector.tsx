@@ -62,12 +62,15 @@ export function Inspector() {
     const o = findObj(w, batchMapId, id); return o && !isArchitectureObject(o);
   }) ?? (sel?.type === 'object' ? sel.id : '');
   const batch = sel?.type === 'object' && batchIds.length > 1
-    ? <BatchObjectsPanel key={`batch-${sel.mapId}`} world={w} mapId={sel.mapId} ids={batchIds} primaryId={batchPrimary} ui={ui} />
+    ? <BatchObjectsPanel key={`batch-${sel.mapId}-${batchPrimary}-${batchIds.join('|')}`} world={w} mapId={sel.mapId} ids={batchIds} primaryId={batchPrimary} ui={ui} />
     : null;
+  const batchPrimaryName = batchPrimary ? findObj(w, batchMapId, batchPrimary)?.name ?? batchPrimary : '';
   return (
     <>
       {batch}
-      {body}
+      {batch && body
+        ? <details className="single-fold"><summary>主选单件：{batchPrimaryName}（仅改这一件）</summary>{body}</details>
+        : body}
       <StackList world={w} map={map} ui={ui} />
       {!body && (
         <>
@@ -484,10 +487,10 @@ export function BatchObjectsPanel({ world, mapId, ids, primaryId, ui }: {
     toast(n ? `套到 ${n} 件` : '这批里没有能贴外观的物件（建筑墙不算）');
   };
   return (
-    <Section title={`整组编辑 · ${picked.length} 件`}>
+    <Section title={`整组编辑 · ${ids.length} 件`}>
       <div className="hint">空白处左键拖 = 框选；Shift / ⌘ 点物件或墙门可以加进这一组，再点一次取消。
         按住组里任一件普通物件拖动 = 整组移动（一步撤销）。当前主选：{primary?.name ?? '建筑件'}。
-        已贴图 {withTexture} 件，其余 {picked.length - withTexture} 件还是色块。
+        可套图/对齐 {picked.length} 件；已贴图 {withTexture} 件。
         {ids.length > picked.length && `（另有 ${ids.length - picked.length} 件是墙/门洞，不参与套图和对齐）`}</div>
       {edit && (
         <div className="btns">
@@ -497,21 +500,21 @@ export function BatchObjectsPanel({ world, mapId, ids, primaryId, ui }: {
       )}
       {!edit && <div className="hint">只有编辑模式能批量套图。</div>}
       {edit && <>
-        <div className="hint">对齐按整组外框算；对齐边缘会清掉 1/3 格吸附。整组移动要按住组里任一件拖。</div>
-        <div className="btns">
+        <div className="hint">对齐按真实 1/3 格脚印算外框；需要时会保留/写回 anchor。整组移动要按住组里任一件普通物件拖。</div>
+        <div className="align-grid">
           <button className="small" onClick={() => { const n = alignObjects(mapId, ids, 'left'); if (n) toast(`左对齐 ${n} 件`); }}>左对齐</button>
           <button className="small" onClick={() => { const n = alignObjects(mapId, ids, 'right'); if (n) toast(`右对齐 ${n} 件`); }}>右对齐</button>
           <button className="small" onClick={() => { const n = alignObjects(mapId, ids, 'top'); if (n) toast(`顶对齐 ${n} 件`); }}>顶对齐</button>
           <button className="small" onClick={() => { const n = alignObjects(mapId, ids, 'bottom'); if (n) toast(`底对齐 ${n} 件`); }}>底对齐</button>
           <button className="small" onClick={() => { const n = alignObjects(mapId, ids, 'hcenter'); if (n) toast(`水平居中 ${n} 件`); }}>水平居中</button>
           <button className="small" onClick={() => { const n = alignObjects(mapId, ids, 'vcenter'); if (n) toast(`垂直居中 ${n} 件`); }}>垂直居中</button>
-          <button className="small" onClick={() => { const n = alignObjects(mapId, ids, 'hdistribute'); if (n) toast(`水平等距 ${n} 件`); else toast('至少选三件才能等距'); }}>水平等距</button>
-          <button className="small" onClick={() => { const n = alignObjects(mapId, ids, 'vdistribute'); if (n) toast(`垂直等距 ${n} 件`); else toast('至少选三件才能等距'); }}>垂直等距</button>
+          <button className="small" disabled={picked.length < 3} title={picked.length < 3 ? '至少三件普通物件才能等距' : ''} onClick={() => { const n = alignObjects(mapId, ids, 'hdistribute'); if (n) toast(`水平等距 ${n} 件`); }}>水平等距</button>
+          <button className="small" disabled={picked.length < 3} title={picked.length < 3 ? '至少三件普通物件才能等距' : ''} onClick={() => { const n = alignObjects(mapId, ids, 'vdistribute'); if (n) toast(`垂直等距 ${n} 件`); }}>垂直等距</button>
         </div>
-        <Row label="统一高度 (m)"><Num value={bulkHeight} step={0.1} min={0} onChange={setBulkHeight} />
-          <button className="small" onClick={() => { const n = setObjectsHeight(mapId, ids, bulkHeight); toast(n ? `统一高度 ${n} 件` : '没有可改高度的普通物件'); }}>应用</button></Row>
-        <Row label="统一颜色"><input type="color" value={bulkColor} onChange={(e) => setBulkColor(e.target.value)} />
-          <button className="small" onClick={() => { const n = setObjectsColor(mapId, ids, bulkColor); toast(n ? `统一颜色 ${n} 件` : '没有可改颜色的物件'); }}>应用</button></Row>
+        <Row label="统一高度 (m)"><span className="inline"><Num value={bulkHeight} step={0.1} min={0} onChange={setBulkHeight} />
+          <button className="small" onClick={() => { const n = setObjectsHeight(mapId, ids, bulkHeight); toast(n ? `统一高度 ${n} 件` : '没有可改高度的普通物件'); }}>应用</button></span></Row>
+        <Row label="统一颜色"><span className="inline"><input type="color" value={bulkColor} onChange={(e) => setBulkColor(e.target.value)} />
+          <button className="small" onClick={() => { const n = setObjectsColor(mapId, ids, bulkColor); toast(n ? `统一颜色 ${n} 件` : '没有可改颜色的物件'); }}>应用</button></span></Row>
         <Row label="套顶图"><select value="" onChange={(e) => { const id = e.target.value; if (id) apply({ topMediaId: id }); }}>
           <option value="">选一张图套到全部…</option>
           <MediaOptions images={images} slot="top" />

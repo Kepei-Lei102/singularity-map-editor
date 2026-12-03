@@ -79,6 +79,46 @@ test('pan over furniture, zone border/interior, token and empty space changes on
   }
 });
 
+test('组合放置只在地图内生效，不放完自动退出；点地图外不会夹到边缘', () => {
+  const { world, map } = fixture();
+  map.objects = [{ ...api.newObject('object', 2, 2, 1, 1), id: 'cab', name: '柜子' }];
+  api.replaceWorld(world);
+  api.setUI({ mode: 'edit', unlock: false, trial: null });
+  const cur = api.getWorld().maps[0];
+  const cid = api.saveComboFromSelection(cur.id, ['cab']);
+  assert.ok(cid);
+  api.setUI({
+    mode: 'edit', tool: 'select', selection: null, pick: null, trial: null,
+    pendingCombo: { id: cid, rotate: 0, mirror: false }, views: {},
+  });
+  globalThis.testRefs = [{}, { setPointerCapture() {}, getBoundingClientRect: () => ({ left: 0, top: 0 }) }];
+  const tree = api.MapCanvasImpl({ world: api.getWorld(), map: api.getWorld().maps[0], mode: 'edit' });
+  const canvas = tree.props.children[0].props;
+  const ev = (x, y, shiftKey = false) => ({ button: 0, pointerId: 1, clientX: x, clientY: y, detail: 1, shiftKey });
+  canvas.onPointerDown(ev(-40, -40));
+  assert.ok(api.getUI().pendingCombo, '地图外留白不落，也不退出');
+  assert.equal(api.getWorld().maps[0].objects.length, 1);
+  canvas.onPointerDown(ev(3 * 32 + 10, 3 * 32 + 10));
+  assert.equal(api.getUI().pendingCombo, null, '普通点击放下后退出');
+  assert.equal(api.getWorld().maps[0].objects.length, 2);
+});
+
+test('多选时点空白只框选；松手没拖动才落成单格，不会按下那一下就把整组丢了', () => {
+  const { world, map } = fixture();
+  const [a, b] = map.objects;
+  const selection = { type: 'object', mapId: map.id, id: a.id, ids: [a.id, b.id] };
+  api.replaceWorld(world);
+  api.setUI({ mode: 'edit', tool: 'select', selection, pick: null, pendingCombo: null, pendingPrefab: null, pendingGlobalPrefab: null, trial: null, views: {} });
+  globalThis.testRefs = [{}, { setPointerCapture() {}, getBoundingClientRect: () => ({ left: 0, top: 0 }) }];
+  const tree = api.MapCanvasImpl({ world: api.getWorld(), map: api.getWorld().maps[0], mode: 'edit' });
+  const canvas = tree.props.children[0].props;
+  const ev = { button: 0, pointerId: 1, clientX: 9 * 32 + 10, clientY: 9 * 32 + 10, detail: 1 };
+  canvas.onPointerDown(ev);
+  assert.deepEqual(api.getUI().selection, selection, '按下空白时还保留整组');
+  canvas.onPointerUp(ev);
+  assert.deepEqual(api.getUI().selection, { type: 'cell', mapId: map.id, x: 9, y: 9 });
+});
+
 function drawing(world, map, mode = 'edit', zoom = 4) {
   const text = [], strokes = [], fills = [];
   const state = [];
@@ -98,6 +138,34 @@ function drawing(world, map, mode = 'edit', zoom = 4) {
   api.render(ctx, 1400, 1000, 1, world, map, { zoom, panX: 0, panY: 0 }, { mode, tool: 'pan', selection: null, hover: null, preview: null, brush: 1, pending: null, showFog: false });
   return { text,strokes,fills };
 }
+
+test('画布选中框按真实 1/3 脚印画，并给整组一个外框', () => {
+  const { world, map } = fixture();
+  const a = { ...api.newObject('object', 1, 1, 1, 1), id: 'a', anchor: { x: 2, y: 0 } };
+  const b = { ...api.newObject('object', 3, 1, 1, 1), id: 'b' };
+  map.objects = [a, b];
+  const strokes = [], fills = [], saved = [];
+  const ctx = new Proxy({
+    globalAlpha: 1, strokeStyle: '#000', fillStyle: '#000', lineWidth: 1, font: '', textAlign: 'start', textBaseline: 'alphabetic',
+    save() { saved.push({ alpha: this.globalAlpha, strokeStyle: this.strokeStyle, fillStyle: this.fillStyle, lineWidth: this.lineWidth }); },
+    restore() { Object.assign(this, saved.pop()); },
+    setLineDash(value) { this.dash = [...value]; },
+    strokeRect(x, y, w, h) { strokes.push({ x, y, w, h, color: this.strokeStyle, alpha: this.globalAlpha, width: this.lineWidth, dash: this.dash ?? [] }); },
+    fillRect(x, y, w, h) { fills.push({ x, y, w, h, color: this.fillStyle }); },
+    fillText() {}, strokeText() {}, measureText() { return { width: 10 }; },
+  }, { get: (target, key) => key in target ? target[key] : () => {} });
+  api.render(ctx, 1400, 1000, 1, world, map, { zoom: 1, panX: 0, panY: 0 }, {
+    mode: 'edit', tool: 'select', selection: { type: 'object', mapId: map.id, id: 'a', ids: ['a', 'b'] },
+    hover: null, preview: null, brush: 1, pending: null, showFog: false,
+  });
+  const primary = strokes.find((s) => s.color === '#ffd166' && s.width > 2);
+  assert.ok(primary);
+  assert.ok(Math.abs(primary.x - (1 + 2 / 3) * 32) < 1e-6, '主选按 anchor 偏移后的实际左边缘');
+  const group = strokes.find((s) => s.color === '#f2e8c9');
+  assert.ok(group && Math.abs(group.w - (4 - (1 + 2 / 3)) * 32) < 1e-6, '整组外框覆盖两件实际脚印');
+  const corners = fills.filter((f) => f.color === '#ffd166' && f.w > 3 && f.w < 4);
+  assert.equal(corners.length, 4);
+});
 
 test('compact multi-character icons fit the actual footprint without clipping or losing Chinese characters', () => {
   const { world,map } = fixture(); map.tokens = []; map.objects = [map.objects[0]];

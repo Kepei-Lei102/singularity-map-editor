@@ -121,6 +121,11 @@ textarea { resize: vertical; }
 .row-label { width: 64px; flex: none; color: var(--muted); padding-top: 5px; font-size: 12px; }
 .row-body { flex: 1; min-width: 0; }
 .inline { display: flex; gap: 6px; align-items: center; }
+.align-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin: 6px 0; }
+.align-grid button { width: 100%; }
+.single-fold { margin: 8px 0; border: 1px solid var(--line); border-radius: 8px; padding: 2px 8px 0; }
+.single-fold > summary { cursor: pointer; color: var(--muted); font-size: 12px; padding: 6px 0; }
+.single-fold[open] > summary { color: var(--text); }
 .inline > input { flex: 1; }
 .check { display: flex; align-items: center; gap: 6px; margin: 5px 0; cursor: pointer; }
 .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }

@@ -267,7 +267,7 @@ function cloneAuthoredObject(o: MapObject): MapObject {
 
 export type ObjectAlign = 'left' | 'right' | 'top' | 'bottom' | 'hcenter' | 'vcenter' | 'hdistribute' | 'vdistribute';
 
-/** 整组对齐/等距：先算出所有目标位置并做碰撞校验，全部合法才一次 update、一步撤销。 */
+/** 整组对齐/等距：按真实 1/3 格脚印算目标，先全部校验，全部合法才一次 update、一步撤销。 */
 export function alignObjects(mapId: string, ids: readonly string[], mode: ObjectAlign): number {
   const m = findMap(getWorld(), mapId);
   if (!m) return 0;
@@ -279,56 +279,58 @@ export function alignObjects(mapId: string, ids: readonly string[], mode: Object
     toast('滑块棋盘里的块不能直接对齐，请用棋盘移动');
     return 0;
   }
-  const minX = Math.min(...objs.map((o) => o.x));
-  const maxX = Math.max(...objs.map((o) => o.x + o.w));
-  const minY = Math.min(...objs.map((o) => o.y));
-  const maxY = Math.max(...objs.map((o) => o.y + o.h));
-  const clampPos = (o: MapObject, x: number, y: number) => ({
-    x: Math.max(0, Math.min(m.width - o.w, Math.round(x))),
-    y: Math.max(0, Math.min(m.height - o.h, Math.round(y))),
-  });
-  const plans: { id: string; x: number; y: number; clearAnchor: boolean }[] = [];
+  const rect3 = (o: MapObject) => {
+    const r = objectRect(o);
+    return { x: Math.round(r.x * 3), y: Math.round(r.y * 3), w: Math.round(r.w * 3), h: Math.round(r.h * 3) };
+  };
+  const minX3 = Math.min(...objs.map((o) => rect3(o).x));
+  const maxX3 = Math.max(...objs.map((o) => rect3(o).x + rect3(o).w));
+  const minY3 = Math.min(...objs.map((o) => rect3(o).y));
+  const maxY3 = Math.max(...objs.map((o) => rect3(o).y + rect3(o).h));
+  // 计划先落在 1/3 格坐标上；最后再拆成 x/y + anchor，避免浮点四舍五入把边推出去。
+  const plan = (o: MapObject, x3: number, y3: number) => {
+    const cx3 = Math.max(0, Math.min(m.width * 3 - o.w * 3, Math.round(x3)));
+    const cy3 = Math.max(0, Math.min(m.height * 3 - o.h * 3, Math.round(y3)));
+    const x = Math.floor(cx3 / 3), y = Math.floor(cy3 / 3);
+    return { id: o.id, x, y, ax: cx3 - x * 3, ay: cy3 - y * 3 };
+  };
+  type Plan = ReturnType<typeof plan>;
+  const plans: Plan[] = [];
   if (mode === 'hdistribute' || mode === 'vdistribute') {
     if (objs.length < 3) return 0;
-    const sorted = [...objs].sort((a, b) => mode === 'hdistribute' ? a.x - b.x : a.y - b.y);
-    if (mode === 'hdistribute') {
-      const total = maxX - minX;
-      const sumW = sorted.reduce((n, o) => n + o.w, 0);
-      const gap = (total - sumW) / (sorted.length - 1);
-      let cursor = minX + sorted[0].w + gap;
-      for (let i = 1; i < sorted.length - 1; i++) {
-        const p = clampPos(sorted[i], cursor, sorted[i].y);
-        plans.push({ id: sorted[i].id, ...p, clearAnchor: true });
-        cursor += sorted[i].w + gap;
-      }
-    } else {
-      const total = maxY - minY;
-      const sumH = sorted.reduce((n, o) => n + o.h, 0);
-      const gap = (total - sumH) / (sorted.length - 1);
-      let cursor = minY + sorted[0].h + gap;
-      for (let i = 1; i < sorted.length - 1; i++) {
-        const p = clampPos(sorted[i], sorted[i].x, cursor);
-        plans.push({ id: sorted[i].id, ...p, clearAnchor: true });
-        cursor += sorted[i].h + gap;
-      }
+    const horizontal = mode === 'hdistribute';
+    const sorted = [...objs].sort((a, b) => horizontal ? rect3(a).x - rect3(b).x : rect3(a).y - rect3(b).y);
+    const total = horizontal ? maxX3 - minX3 : maxY3 - minY3;
+    const sum = sorted.reduce((n, o) => n + (horizontal ? rect3(o).w : rect3(o).h), 0);
+    const gap = (total - sum) / (sorted.length - 1);
+    let cursor = horizontal
+      ? rect3(sorted[0]).x + rect3(sorted[0]).w + gap
+      : rect3(sorted[0]).y + rect3(sorted[0]).h + gap;
+    for (let i = 1; i < sorted.length - 1; i++) {
+      const r = rect3(sorted[i]);
+      plans.push(horizontal ? plan(sorted[i], cursor, r.y) : plan(sorted[i], r.x, cursor));
+      cursor += (horizontal ? r.w : r.h) + gap;
     }
   } else {
     for (const o of objs) {
-      let nx = o.x, ny = o.y;
-      if (mode === 'left') nx = minX;
-      else if (mode === 'right') nx = maxX - o.w;
-      else if (mode === 'hcenter') nx = (minX + maxX) / 2 - o.w / 2;
-      else if (mode === 'top') ny = minY;
-      else if (mode === 'bottom') ny = maxY - o.h;
-      else if (mode === 'vcenter') ny = (minY + maxY) / 2 - o.h / 2;
-      const p = clampPos(o, nx, ny);
-      plans.push({ id: o.id, ...p, clearAnchor: true });
+      const r = rect3(o);
+      let x3 = r.x, y3 = r.y;
+      if (mode === 'left') x3 = minX3;
+      else if (mode === 'right') x3 = maxX3 - r.w;
+      else if (mode === 'hcenter') x3 = Math.round((minX3 + maxX3 - r.w) / 2);
+      else if (mode === 'top') y3 = minY3;
+      else if (mode === 'bottom') y3 = maxY3 - r.h;
+      else if (mode === 'vcenter') y3 = Math.round((minY3 + maxY3 - r.h) / 2);
+      plans.push(plan(o, x3, y3));
     }
   }
   // 所有目标位置先验证：家具不能扫过墙/关闭的门。只要有一件不合法，整批不动。
   if (plans.some((p) => {
     const o = objs.find((x) => x.id === p.id)!;
-    return (p.x !== o.x || p.y !== o.y) && o.kind === 'object' && furnitureSweepBlocked(m, o, p.x, p.y);
+    const moved = p.x !== o.x || p.y !== o.y
+      || p.ax !== (o.anchor?.x ?? 0) || p.ay !== (o.anchor?.y ?? 0);
+    return moved && o.kind === 'object'
+      && furnitureSweepBlocked(m, o, p.x, p.y, { x: p.ax, y: p.ay });
   })) {
     toast('对齐会撞到墙或关闭的门，先移开障碍');
     return 0;
@@ -340,8 +342,9 @@ export function alignObjects(mapId: string, ids: readonly string[], mode: Object
     for (const p of plans) {
       const o = mm.objects.find((x) => x.id === p.id);
       if (!o) continue;
-      if (o.x === p.x && o.y === p.y && !o.anchor) continue;
-      o.x = p.x; o.y = p.y; delete o.anchor;
+      if (o.x === p.x && o.y === p.y && (o.anchor?.x ?? 0) === p.ax && (o.anchor?.y ?? 0) === p.ay) continue;
+      o.x = p.x; o.y = p.y;
+      if (p.ax || p.ay) o.anchor = { x: p.ax, y: p.ay }; else delete o.anchor;
       changed++;
     }
   });
@@ -463,6 +466,11 @@ export function stampCombo(mapId: string, comboId: string, x: number, y: number,
   const w = getWorld(), dst = findMap(w, mapId);
   const combo = w.combos?.find((c) => c.id === comboId);
   if (!dst || !combo) return { error: '组合模板不见了' };
+  if (!Number.isFinite(x) || !Number.isFinite(y)
+    || Math.floor(x) < 0 || Math.floor(y) < 0
+    || Math.floor(x) >= dst.width || Math.floor(y) >= dst.height) {
+    return { error: '落点在地图外' };
+  }
   const W3 = combo.w * 3, H3 = combo.h * 3;
   const outW = rotate % 180 ? combo.h : combo.w;
   const outH = rotate % 180 ? combo.w : combo.h;

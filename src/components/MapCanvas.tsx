@@ -84,6 +84,8 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
   const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
   const drag = useRef<Drag | null>(null);
   const space = useRef(false);
+  const [spaceHeld, setSpaceHeld] = useState(false);
+  const [panning, setPanning] = useState(false);
 
   const fallbackView = useRef<View>({ zoom: 1, panX: 0, panY: 0 }).current;
   const storedView = ui.views[map.id];
@@ -219,14 +221,15 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
       setView({ zoom, panX: sx - ((sx - v.panX) * zoom) / v.zoom, panY: sy - ((sy - v.panY) * zoom) / v.zoom });
     };
     c.addEventListener('wheel', onWheel, { passive: false });
-    const kd = (e: KeyboardEvent) => { if (e.code === 'Space' && !(e.target as HTMLElement).closest('input,textarea,select')) space.current = true; };
-    const ku = (e: KeyboardEvent) => { if (e.code === 'Space') space.current = false; };
+    const kd = (e: KeyboardEvent) => { if (e.code === 'Space' && !(e.target as HTMLElement).closest('input,textarea,select')) { space.current = true; setSpaceHeld(true); } };
+    const ku = (e: KeyboardEvent) => { if (e.code === 'Space') { space.current = false; setSpaceHeld(false); } };
     window.addEventListener('keydown', kd);
     window.addEventListener('keyup', ku);
     return () => {
       c.removeEventListener('wheel', onWheel);
       window.removeEventListener('keydown', kd);
       window.removeEventListener('keyup', ku);
+      space.current = false; setSpaceHeld(false);
     };
   }, [map.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -284,23 +287,28 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
     try { canvas.current!.setPointerCapture(e.pointerId); } catch { /* 合成事件没有真实指针 */ }
     const { sx, sy, cx, cy } = toCell(e);
     const v = viewRef.current;
-    const startPan = () => { drag.current = { k: 'pan', sx, sy, px: v.panX, py: v.panY }; };
+    const startPan = () => { setPanning(true); drag.current = { k: 'pan', sx, sy, px: v.panX, py: v.panY }; };
     if (e.button !== 0 || space.current) return startPan();
 
     const s = getUI();
+    const mapIn = cx >= 0 && cy >= 0 && cx < map.width && cy < map.height;
     if (s.trial?.markMode && onCellClick) { onCellClick(cx, cy); return; }
     // 组合模板：点一下就放整套（墙、门、家具、触发区），按面板里的旋转/镜像。
+    // 默认放完就退出；按住 Shift 才连放。地图外留白不落，免得不小心盖到边缘。
     const armedCombo = s.pendingCombo;
     if (mode !== 'player' && armedCombo && canEditMap(s)) {
+      if (!mapIn) return;
       const { gx, gy } = toCell(e);
       const r = stampCombo(map.id, armedCombo.id, Math.floor(gx), Math.floor(gy), armedCombo.rotate, armedCombo.mirror);
-      if ('error' in r) toast(r.error);
+      if ('error' in r) { toast(r.error); return; }
+      if (!e.shiftKey) setUI({ pendingCombo: null, tool: 'select' });
       return;
     }
     // 物件库里点中的元件：点一下就放一件，放完还留在手上（连着摆一排）。Esc 退出。
     const armedProject = s.pendingPrefab;
     const armedGlobal = s.pendingGlobalPrefab;
     if (mode !== 'player' && (armedProject || armedGlobal) && canEditMap(s)) {
+      if (!mapIn) return;
       const { gx, gy } = toCell(e);
       const id = armedGlobal
         ? stampGlobalPrefab(map.id, armedGlobal, Math.floor(gx), Math.floor(gy))
@@ -386,10 +394,8 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
       setUI({ pick: inMap ? { mapId: m.id, x: cx, y: cy } : null });
       if (!items.length) {
         // 空白处左键拖：框选（Shift/⌘ 追加）。平移仍可用空格拖动、中键或 P 工具。
+        // 按下时先不把多选改成单格；松手没拖动才落成单格，否则一按就把整组丢了。
         if (inMap) {
-          if (!e.shiftKey && !e.metaKey && !e.ctrlKey) {
-            setUI({ selection: { type: 'cell', mapId: m.id, x: cx, y: cy } });
-          }
           drag.current = { k: 'marquee', x0: cx, y0: cy, x1: cx, y1: cy, sx, sy, moved: false, add: e.shiftKey || e.metaKey || e.ctrlKey };
           return;
         }
@@ -647,6 +653,7 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
   useEffect(() => () => endBatch(), []);
 
   const onUp = (e: React.PointerEvent) => {
+    setPanning(false);
     const dr = drag.current;
     drag.current = null;
     if (!dr) return;
@@ -657,6 +664,10 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
     }
     if (dr.k === 'marquee') {
       setMarquee(null);
+      if (!dr.moved) {
+        if (!dr.add) setUI({ selection: { type: 'cell', mapId: map.id, x: dr.x0, y: dr.y0 } });
+        return;
+      }
       if (dr.moved) {
         const m = findMap(getWorld(), map.id);
         if (m) {
@@ -742,7 +753,12 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
     }
   };
 
-  const cursor = cursorProp ?? (mode === 'player' ? (onCellClick ? 'pointer' : 'grab') : ui.tool === 'pan' ? 'grab' : ui.tool === 'select' ? 'default' : 'crosshair');
+  const cursor = cursorProp ?? (
+    panning ? 'grabbing'
+      : spaceHeld ? 'grab'
+        : mode === 'player' ? (onCellClick ? 'pointer' : 'grab')
+          : ui.tool === 'pan' ? 'grab' : ui.tool === 'select' ? 'default' : 'crosshair'
+  );
   return (
     <div ref={wrap} className="canvas-wrap">
       <canvas
@@ -774,8 +790,8 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
         }}
         onPointerMove={onMove}
         onPointerUp={onUp}
-        onPointerCancel={() => { drag.current = null; endBatch(); setPreview(null); setMarquee(null); }}
-        onLostPointerCapture={() => { if (drag.current) { drag.current = null; endBatch(); setPreview(null); setMarquee(null); } }}
+        onPointerCancel={() => { setPanning(false); drag.current = null; endBatch(); setPreview(null); setMarquee(null); }}
+        onLostPointerCapture={() => { setPanning(false); if (drag.current) { drag.current = null; endBatch(); setPreview(null); setMarquee(null); } }}
         onPointerLeave={() => setHover(null)}
         onContextMenu={(e) => e.preventDefault()}
       />

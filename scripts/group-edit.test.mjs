@@ -323,6 +323,52 @@ test('撤销/重做后选择不会指向已经不存在的物件', () => {
   assert.equal(api.getUI().selection, null);
 });
 
+test('对齐按真实 1/3 脚印算，左对齐保留最左侧锚点', () => {
+  const w = api.emptyWorld();
+  const m = w.maps[0];
+  m.objects = [
+    { ...api.newObject('object', 1, 1, 1, 1), id: 'a', anchor: { x: 2, y: 0 } },
+    { ...api.newObject('object', 2, 1, 1, 1), id: 'b' },
+  ];
+  api.replaceWorld(w);
+  const cur = api.getWorld().maps[0];
+  assert.equal(api.alignObjects(cur.id, ['a', 'b'], 'left'), 1);
+  const a = api.getWorld().maps[0].objects.find((o) => o.id === 'a');
+  const b = api.getWorld().maps[0].objects.find((o) => o.id === 'b');
+  assert.deepEqual({ x: a.x, anchor: a.anchor }, { x: 1, anchor: { x: 2, y: 0 } }, '最左侧那件不用为了清 anchor 再左移');
+  assert.deepEqual({ x: b.x, anchor: b.anchor }, { x: 1, anchor: { x: 2, y: 0 } });
+  assert.equal(a.x + a.anchor.x / 3, b.x + b.anchor.x / 3);
+});
+
+test('对齐会扫过墙时整批不动', () => {
+  const w = api.emptyWorld();
+  const m = w.maps[0];
+  m.objects = [
+    { ...api.newObject('object', 0, 0, 9, 1), id: 'wall', name: '横墙', height: 2.4, states: ['固定'],
+      geometry: { kind: 'wall', a: { x: 0, y: 9 }, b: { x: 27, y: 9 }, material: 'wall', thickness: 100 } },
+    { ...api.newObject('object', 0, 0, 2, 1), id: 'above' },
+    { ...api.newObject('object', 0, 4, 2, 1), id: 'below' },
+  ];
+  api.replaceWorld(w);
+  const cur = api.getWorld().maps[0];
+  const before = cur.objects.map((o) => ({ id: o.id, x: o.x, y: o.y }));
+  assert.equal(api.alignObjects(cur.id, ['above', 'below'], 'top'), 0);
+  assert.deepEqual(api.getWorld().maps[0].objects.map((o) => ({ id: o.id, x: o.x, y: o.y })), before);
+});
+
+test('组合落点在地图外直接拒绝，不会夹到边缘盖一套', () => {
+  const w = api.emptyWorld();
+  const m = w.maps[0];
+  m.objects = [{ ...api.newObject('object', 2, 2, 1, 1), id: 'cab', name: '柜子' }];
+  api.replaceWorld(w);
+  const map = api.getWorld().maps[0];
+  const cid = api.saveComboFromSelection(map.id, ['cab']);
+  assert.ok(cid);
+  const r = api.stampCombo(map.id, cid, -1, 2, 0, false);
+  assert.ok('error' in r);
+  assert.equal(api.getWorld().maps[0].objects.length, 1);
+});
+
 test('滑块棋盘的块不能通过整组对齐挪动', () => {
   const w = api.emptyWorld();
   const m = w.maps[0];
