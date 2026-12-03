@@ -380,6 +380,7 @@ export function undo() {
     batchVisionDeferred = false;
   }
   lastCoalesce = null;
+  pruneUIAfterHistory();
   emit();
 }
 export function redo() {
@@ -395,7 +396,41 @@ export function redo() {
     batchVisionDeferred = false;
   }
   lastCoalesce = null;
+  pruneUIAfterHistory();
   emit();
+}
+
+/** 撤销/重做后把选择、悬着的放置状态和当前地图收回到新世界仍然存在的东西上。
+ *  否则批量面板会显示已删除物件的裸 id，组合/元件也可能指向不存在的模板。 */
+function pruneUIAfterHistory() {
+  const patch: Partial<UIState> = {};
+  const map = world.maps.find((m) => m.id === ui.mapId);
+  if (!map) patch.mapId = world.maps[0]?.id ?? ui.mapId;
+  const sel = ui.selection;
+  if (sel) {
+    const sm = 'mapId' in sel ? world.maps.find((m) => m.id === sel.mapId) : null;
+    if ('mapId' in sel && !sm) patch.selection = null;
+    else if (sel.type === 'object' && sm) {
+      const ids = selectedObjectIds(sel).filter((id) => sm.objects.some((o) => o.id === id));
+      if (!ids.length) patch.selection = null;
+      else if (ids.length !== selectedObjectIds(sel).length || !ids.includes(sel.id)) {
+        patch.selection = { type: 'object', mapId: sel.mapId, id: ids.includes(sel.id) ? sel.id : ids[0], ids };
+      }
+    } else if (sel.type === 'token' && sm && !sm.tokens.some((t) => t.id === sel.id)) patch.selection = null;
+    else if (sel.type === 'conn' && !world.connections.some((c) => c.id === sel.id)) patch.selection = null;
+    else if (sel.type === 'cell' && sm && (sel.x < 0 || sel.y < 0 || sel.x >= sm.width || sel.y >= sm.height)) patch.selection = null;
+  }
+  if (ui.pendingCombo && !(world.combos ?? []).some((c) => c.id === ui.pendingCombo!.id)) patch.pendingCombo = null;
+  if (ui.pendingPrefab && !(world.prefabs ?? []).some((p) => p.id === ui.pendingPrefab)) patch.pendingPrefab = null;
+  if (ui.pendingConn) {
+    const m = world.maps.find((x) => x.id === ui.pendingConn!.mapId);
+    if (!m || ui.pendingConn.x < 0 || ui.pendingConn.y < 0 || ui.pendingConn.x >= m.width || ui.pendingConn.y >= m.height) patch.pendingConn = null;
+  }
+  if (ui.heightRect) {
+    const m = world.maps.find((x) => x.id === ui.heightRect!.mapId);
+    if (!m) patch.heightRect = null;
+  }
+  if (Object.keys(patch).length) setUI(patch);
 }
 
 export function replaceWorld(w: World) {

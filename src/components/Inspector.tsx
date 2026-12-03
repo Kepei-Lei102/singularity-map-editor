@@ -11,7 +11,7 @@ import {
   deleteMap, duplicateMap, fillEmptyCells, findMap, giveMapKnowledge, reshapeMaps, setVisionMode, findObj, fireAttach, hideSecret, itemsAt, jumpTo, resizeMap, revealSecret,
   revealObjectIdentity, hideObjectIdentity, sameSel, setObjectEnabled, setObjectState, setObjectStates, resetRoom, applyRoomLayout, moveSlidingObject, deleteMapObject,
   addCellGroup, deleteCellGroup, renameCellGroup, setCellGroupTexture, setCellGroupFit, setCellGroupTile, setCellGroupOpacity, setCellGroupZ, setObjectTexture, clearObjectTexture, offerDeleteOrphanBlob,
-  applyObjectLook, copyObjectLook, setObjectFrontTexture, savePrefabFromObject, copyObjectsToClipboard, hasObjectClipboard, pasteObjectsFromClipboard, alignObjects, setObjectsHeight, setObjectsColor,
+  applyObjectLook, copyObjectLook, setObjectFrontTexture, savePrefabFromObject, copyObjectsToClipboard, hasObjectClipboard, pasteObjectsFromClipboard, alignObjects, setObjectsHeight, setObjectsColor, deleteMapObjects,
 } from '../runtime/actions';
 import { imageDims, dimsLabel, fitsSlot, ROLE_LABEL, SLOT_LABEL, slotProblem, type MediaSlot } from '../runtime/mediaSlot';
 import { checkSlidingMove, seesSlidingObject, slidingPuzzleForObject } from '../scene/sliding';
@@ -56,8 +56,13 @@ export function Inspector() {
     if (c) body = <ConnInspector world={w} c={c} editable={canEditMap(ui)} />;
   }
   const batchIds = sel?.type === 'object' ? selectedObjectIds(sel) : [];
+  // 组合模板里常有墙：批量面板的主选尽量落到普通物件，墙和门只在数量提示里出现。
+  const batchMapId = sel?.type === 'object' ? sel.mapId : '';
+  const batchPrimary = batchIds.find((id) => {
+    const o = findObj(w, batchMapId, id); return o && !isArchitectureObject(o);
+  }) ?? (sel?.type === 'object' ? sel.id : '');
   const batch = sel?.type === 'object' && batchIds.length > 1
-    ? <BatchObjectsPanel key={`batch-${sel.mapId}`} world={w} mapId={sel.mapId} ids={batchIds} primaryId={sel.id} ui={ui} />
+    ? <BatchObjectsPanel key={`batch-${sel.mapId}`} world={w} mapId={sel.mapId} ids={batchIds} primaryId={batchPrimary} ui={ui} />
     : null;
   return (
     <>
@@ -370,6 +375,15 @@ function MapInspector({ world, map, editable }: { world: World; map: GameMap; ed
           </span></Row>
           <div className="hint">默认 75cm。只影响尺度、贴墙精度和 1/3 小格的物理大小（现在 {(map.cellCm ?? 75) / 3}cm）；移动、射程等规则仍按格算。必须是 75 的整倍数或整因数。</div>
           <Row label="备注"><Area value={map.notes} onChange={(v) => up((m) => { m.notes = v; }, 'mapnotes' + map.id)} /></Row>
+          {hasObjectClipboard() && (
+            <div className="btns">
+              <button className="small" title="把剪贴板里的一整组贴到地图中心；也可以先点目标格再按 ⌘V"
+                onClick={() => {
+                  const r = pasteObjectsFromClipboard(map.id, Math.floor(map.width / 2), Math.floor(map.height / 2));
+                  if ('error' in r) toast(r.error);
+                }}>粘贴剪贴板整组（⌘V）</button>
+            </div>
+          )}
         </>
       ) : (
         <>
@@ -470,14 +484,15 @@ export function BatchObjectsPanel({ world, mapId, ids, primaryId, ui }: {
     toast(n ? `套到 ${n} 件` : '这批里没有能贴外观的物件（建筑墙不算）');
   };
   return (
-    <Section title={`批量套图 · ${picked.length} 件`}>
-      <div className="hint">空白处左键拖 = 框选；Shift / ⌘ 点物件可以加进这一组，再点一次取消。
-        按住组里任一件拖动 = 整组移动（一步撤销）。当前主选：{primary?.name ?? primaryId}。
+    <Section title={`整组编辑 · ${picked.length} 件`}>
+      <div className="hint">空白处左键拖 = 框选；Shift / ⌘ 点物件或墙门可以加进这一组，再点一次取消。
+        按住组里任一件普通物件拖动 = 整组移动（一步撤销）。当前主选：{primary?.name ?? '建筑件'}。
         已贴图 {withTexture} 件，其余 {picked.length - withTexture} 件还是色块。
-        {ids.length > picked.length && `（另有 ${ids.length - picked.length} 件是墙/门洞，不参与套图）`}</div>
+        {ids.length > picked.length && `（另有 ${ids.length - picked.length} 件是墙/门洞，不参与套图和对齐）`}</div>
       {edit && (
         <div className="btns">
           <button className="small" onClick={() => copyObjectsToClipboard(mapId, ids)}>复制整组（⌘C）</button>
+          <button className="danger small" onClick={() => deleteMapObjects(mapId, ids)}>删除整组</button>
         </div>
       )}
       {!edit && <div className="hint">只有编辑模式能批量套图。</div>}

@@ -133,7 +133,6 @@ export function PrefabPanel() {
     : images.filter((m) => (m.category ?? '').startsWith(prefix)).length;
 
   const armedId = scope === 'project' ? (ui.pendingPrefab ?? null) : (ui.pendingGlobalPrefab ?? null);
-  const armed = prefabs.find((p) => p.id === armedId);
   const combos = w.combos ?? [];
   const armedCombo = combos.find((c) => c.id === ui.pendingCombo?.id);
   const selected = ui.selection?.type === 'object' ? ui.selection : null;
@@ -579,7 +578,8 @@ export function PrefabPanel() {
               onClick={() => {
                 if (!selected) return;
                 const cid = saveComboFromSelection(selected.mapId, selectedObjectIds(selected));
-                if (cid) setUI({ pendingCombo: { id: cid, rotate: comboRot, mirror: comboMirror }, pendingPrefab: null, pendingGlobalPrefab: null, tool: 'select' });
+                // 存完只 disarm，不自动把模板拿在手上：否则点空白取消选择会直接叠出一整套。
+                if (cid) setUI({ pendingCombo: null, pendingPrefab: null, pendingGlobalPrefab: null, tool: 'select' });
               }}>＋ 存当前选中为一组</button>
             <label>旋转 <select value={comboRot} onChange={(e) => {
               const r = Number(e.target.value) as ComboRotation;
@@ -597,7 +597,7 @@ export function PrefabPanel() {
             <div className="pf-grid">
               {combos.map((c) => (
                 <div key={c.id} className={`pf-tile ${armedCombo?.id === c.id ? 'on' : ''}`}>
-                  <button className="pf-main" title={`点一下再点地图放下「${c.name}」${c.w}×${c.h}（${c.objects.length} 件）`}
+                  <button className="pf-main pf-combo-card" title={`点一下再点地图放下「${c.name}」${c.w}×${c.h}（${c.objects.length} 件）`}
                     onClick={() => {
                       const next = armedCombo?.id === c.id ? null : { id: c.id, rotate: comboRot, mirror: comboMirror };
                       setUI({ pendingCombo: next, pendingPrefab: null, pendingGlobalPrefab: null, tool: 'select' });
@@ -636,8 +636,6 @@ export function PrefabPanel() {
         {cats.length === 0 && <div className="hint">还没分类。在物件上点 ⋯ 填一个，试试 `家具/卧室` 这种路径。</div>}
       </div>
 
-      {armed && <div className="pf-armed">正在放置「{armed.name}」{armed.w}×{armed.h}：点地图放一件，Esc 退出。</div>}
-      {armedCombo && <div className="pf-armed">正在放置组合「{armedCombo.name}」{armedCombo.w}×{armedCombo.h}{ui.pendingCombo?.rotate ? ` · 旋转 ${ui.pendingCombo.rotate}°` : ''}{ui.pendingCombo?.mirror ? ' · 镜像' : ''}：点地图放整套，Esc 退出。</div>}
 
       {tab === 'object' ? (
         <>

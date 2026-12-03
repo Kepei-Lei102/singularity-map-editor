@@ -62,7 +62,16 @@ export function sameCanvasInputs(a: MapCanvasProps, b: MapCanvasProps): boolean 
   return x.terrains === y.terrains && x.materials === y.materials && x.party === y.party
     && x.labels === y.labels && x.connections === y.connections && x.npcs === y.npcs
     && x.marks === y.marks && x.viewerId === y.viewerId && x.visionMode === y.visionMode
-    && x.visionGroups === y.visionGroups;
+    && x.visionGroups === y.visionGroups && x.combos === y.combos && x.prefabs === y.prefabs;
+}
+
+/** 多选里优先把普通物件当主选；整组里全是建筑时才用第一件。 */
+function preferredObjectPrimary(m: GameMap, ids: readonly string[]): string | undefined {
+  for (const id of ids) {
+    const o = m.objects.find((x) => x.id === id);
+    if (o && !isArchitectureObject(o)) return id;
+  }
+  return ids[0];
 }
 
 export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow, viewer, onCellClick, cursor: cursorProp }: MapCanvasProps) {
@@ -132,6 +141,30 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
   }, [animatedTokens, map.id]);
   const hasMarks = world.marks.some((k) => k.mapId === map.id);
   const marks = useMemo(() => world.marks.filter((k) => k.mapId === map.id), [world.marks, map.id]);
+  // 手上拿着元件/组合模板时，画布上给一块真实脚印预览；放不下就变红。
+  const armedCombo = ui.pendingCombo ? world.combos?.find((c) => c.id === ui.pendingCombo!.id) : undefined;
+  const armedPrefab = ui.pendingPrefab ? world.prefabs?.find((p) => p.id === ui.pendingPrefab) : undefined;
+  const armedGlobal = ui.pendingGlobalPrefab ? getPrefabCatalog().prefabs.find((p) => p.id === ui.pendingGlobalPrefab) : undefined;
+  const ghost = (() => {
+    if (mode === 'player' || !canEditMap(ui) || !hover) return null;
+    const combo = armedCombo;
+    if (combo && ui.pendingCombo) {
+      const outW = ui.pendingCombo.rotate % 180 ? combo.h : combo.w;
+      const outH = ui.pendingCombo.rotate % 180 ? combo.w : combo.h;
+      const fits = outW <= map.width && outH <= map.height;
+      const baseX = Math.max(0, Math.min(map.width - outW, Math.floor(hover.x)));
+      const baseY = Math.max(0, Math.min(map.height - outH, Math.floor(hover.y)));
+      return { x: baseX, y: baseY, w: outW, h: outH, fits, label: fits ? `${combo.name} · ${outW}×${outH}` : '组合比地图大' };
+    }
+    const p = armedPrefab ?? armedGlobal;
+    if (p) {
+      const fits = p.w <= map.width && p.h <= map.height;
+      const baseX = Math.max(0, Math.min(map.width - p.w, Math.floor(hover.x)));
+      const baseY = Math.max(0, Math.min(map.height - p.h, Math.floor(hover.y)));
+      return { x: baseX, y: baseY, w: p.w, h: p.h, fits, label: fits ? `${p.name} · ${p.w}×${p.h}` : '元件比地图大' };
+    }
+    return null;
+  })();
   useEffect(() => {
     if (!hasMarks) return;
     const id = window.setInterval(() => setTick((n) => n + 1), 10000);
@@ -374,14 +407,14 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
       const clickedId = target.sel.type === 'object' ? target.sel.id : null;
       const clicked = clickedId ? m.objects.find((o) => o.id === clickedId) : undefined;
       const curPrimary = curObj ? m.objects.find((o) => o.id === curObj.id) : undefined;
-      if ((e.shiftKey || e.metaKey || e.ctrlKey) && clicked && curPrimary && curObj && curObj.mapId === m.id
-        && !isArchitectureObject(clicked) && !isArchitectureObject(curPrimary)) {
+      if ((e.shiftKey || e.metaKey || e.ctrlKey) && clicked && curPrimary && curObj && curObj.mapId === m.id) {
         const set = new Set([curObj.id, ...(curObj.ids ?? [])]);
         const hit = clickedId as string; // 走到这里 clicked 一定存在
         if (set.has(hit)) set.delete(hit); else set.add(hit);
         const arr = [...set];
         if (!arr.length) { setUI({ selection: null, tab: 'inspect' }); return; }
-        const primary = arr.includes(curObj.id) ? curObj.id : arr[0];
+        // 墙、门可以进多选（存组合模板要用）；整组拖动/批量套图在下面继续过滤建筑。
+        const primary = preferredObjectPrimary(m, arr) ?? arr[0];
         setUI({ selection: { type: 'object', mapId: m.id, id: primary, ids: arr }, tab: 'inspect' });
         return;
       }
@@ -394,6 +427,11 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
             return o && !isArchitectureObject(o);
           })
         : [];
+      // 多选里有墙/门时，点中已选中的墙或唯一家具先保留整组选择，别悄悄塌成单件。
+      if (clickedId && selected.includes(clickedId) && groupIds.length <= 1 && selected.length > groupIds.length) {
+        setUI({ selection: curObj ?? target.sel, tab: 'inspect' });
+        return;
+      }
       if (groupIds.length > 1 && clickedObj && clickedId && groupIds.includes(clickedId) && canEditMap(s)
         && !groupIds.some((id) => slidingPuzzleForObject(m, id))) {
         const objs = m.objects.filter((o) => groupIds.includes(o.id));
@@ -628,7 +666,7 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
           const base = dr.add ? selectedObjectIds(getUI().selection) : [];
           const all = [...new Set([...base, ...hits])];
           if (all.length) {
-            const primary = base[0] ?? all[0];
+            const primary = preferredObjectPrimary(m, all) ?? all[0];
             setUI({ selection: { type: 'object', mapId: m.id, id: primary, ids: all }, tab: 'inspect' });
           } else if (!base.length) {
             setUI({ selection: { type: 'cell', mapId: m.id, x: dr.x0, y: dr.y0 } });
@@ -741,6 +779,25 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
         onPointerLeave={() => setHover(null)}
         onContextMenu={(e) => e.preventDefault()}
       />
+      {(ui.pendingCombo || ui.pendingPrefab || ui.pendingGlobalPrefab) && mode !== 'player' && canEditMap(ui) && (
+        <div className="canvas-armed">
+          <span>{ui.pendingCombo
+            ? `正在放置组合「${armedCombo?.name ?? '?'}」${ui.pendingCombo.rotate ? ` · 旋转 ${ui.pendingCombo.rotate}°` : ''}${ui.pendingCombo.mirror ? ' · 镜像' : ''}`
+            : `正在放置元件「${armedPrefab?.name ?? armedGlobal?.name ?? '?'}」`}</span>
+          <button className="small" onClick={() => setUI({ pendingCombo: null, pendingPrefab: null, pendingGlobalPrefab: null, tool: 'select' })}>Esc 退出</button>
+        </div>
+      )}
+      {ghost && (
+        <div className={`canvas-ghost ${ghost.fits ? 'ok' : 'bad'}`}
+          style={{
+            left: view.panX + ghost.x * CS * view.zoom,
+            top: view.panY + ghost.y * CS * view.zoom,
+            width: ghost.w * CS * view.zoom,
+            height: ghost.h * CS * view.zoom,
+          }}>
+          <span>{ghost.label}</span>
+        </div>
+      )}
       {marquee && (
         <div className="map-marquee" style={{
           left: view.panX + marquee.x * CS * view.zoom,

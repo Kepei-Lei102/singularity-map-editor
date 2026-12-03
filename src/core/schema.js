@@ -992,17 +992,44 @@ export function checkWorld(w, migrated = false) {
       const at = `combos[${i}]`;
       obj(t, at); id(t.id, `${at}.id`); str(t.name, `${at}.name`);
       int(t.w, `${at}.w`, 1, MAX_SIDE); int(t.h, `${at}.h`, 1, MAX_SIDE);
+      const comboObjectIds = new Set();
       arr(t.objects, `${at}.objects`).forEach((o, j) => {
         const oa = `${at}.objects[${j}]`;
         obj(o, oa); id(o.id, `${oa}.id`); str(o.name, `${oa}.name`);
         oneOf(o.kind, ['object', 'zone'], `${oa}.kind`);
-        num(o.x, `${oa}.x`); num(o.y, `${oa}.y`); int(o.w, `${oa}.w`, 1, MAX_SIDE); int(o.h, `${oa}.h`, 1, MAX_SIDE);
+        int(o.x, `${oa}.x`, 0, t.w); int(o.y, `${oa}.y`, 0, t.h);
+        int(o.w, `${oa}.w`, 1, MAX_SIDE); int(o.h, `${oa}.h`, 1, MAX_SIDE);
         num(o.height, `${oa}.height`, 0, 1000);
+        comboObjectIds.add(o.id);
+        if (o.anchor !== undefined) {
+          obj(o.anchor, `${oa}.anchor`);
+          int(o.anchor.x, `${oa}.anchor.x`, 0, 2); int(o.anchor.y, `${oa}.anchor.y`, 0, 2);
+        }
+        if (o.states !== undefined) { strings(o.states, `${oa}.states`); if (!o.states.length) fail(`${oa}.states`, '是空的'); }
+        if (o.state !== undefined) {
+          int(o.state, `${oa}.state`, 0);
+          if (Array.isArray(o.states) && o.state >= o.states.length) fail(`${oa}.state`, '状态序号超出 states 长度');
+        }
+        if (o.geometry !== undefined) {
+          obj(o.geometry, `${oa}.geometry`); oneOf(o.geometry.kind, ['wall'], `${oa}.geometry.kind`);
+          obj(o.geometry.a, `${oa}.geometry.a`); int(o.geometry.a.x, `${oa}.geometry.a.x`, 0, t.w * 3); int(o.geometry.a.y, `${oa}.geometry.a.y`, 0, t.h * 3);
+          obj(o.geometry.b, `${oa}.geometry.b`); int(o.geometry.b.x, `${oa}.geometry.b.x`, 0, t.w * 3); int(o.geometry.b.y, `${oa}.geometry.b.y`, 0, t.h * 3);
+        }
+        if (o.opening !== undefined) {
+          obj(o.opening, `${oa}.opening`); id(o.opening.wallId, `${oa}.opening.wallId`);
+          int(o.opening.offset, `${oa}.opening.offset`, 0); int(o.opening.width, `${oa}.opening.width`, 1);
+          if (!Array.isArray(o.opening.openStates) || !o.opening.openStates.length) fail(`${oa}.opening.openStates`, '至少一个打开状态');
+          o.opening.openStates.forEach((v, k) => int(v, `${oa}.opening.openStates[${k}]`, 0));
+          if (new Set(o.opening.openStates).size !== o.opening.openStates.length) fail(`${oa}.opening.openStates`, '打开状态重复');
+        }
       });
+      unique(t.objects, `${at}.objects`);
+      for (const [j, o] of t.objects.entries()) if (o.opening && !comboObjectIds.has(o.opening.wallId))
+        fail(`${at}.objects[${j}].opening.wallId`, '模板里没有这面墙');
       if (t.groups !== undefined) arr(t.groups, `${at}.groups`).forEach((g, j) => {
         const ga = `${at}.groups[${j}]`;
         obj(g, ga); id(g.id, `${ga}.id`); str(g.name, `${ga}.name`);
-        arr(g.cells, `${ga}.cells`).forEach((v, k) => int(v, `${ga}.cells[${k}]`, 0));
+        arr(g.cells, `${ga}.cells`).forEach((v, k) => int(v, `${ga}.cells[${k}]`, 0, t.w * t.h * 9 - 1));
         if (g.objectId !== undefined) id(g.objectId, `${ga}.objectId`);
       });
       optNum(t.createdAt, `${at}.createdAt`, 0);
@@ -1012,6 +1039,12 @@ export function checkWorld(w, migrated = false) {
   const mediaIds = new Set(w.media.map((m) => m.id));
   for (const m of w.maps) for (const g of m.groups ?? []) {
     if (g.texture && !mediaIds.has(g.texture.mediaId)) fail(`地图「${m.name}」的贴图组「${g.name}」`, `找不到媒体 ${g.texture.mediaId}`);
+  }
+  for (const t of w.combos ?? []) {
+    for (const g of t.groups ?? []) if (g.texture && !mediaIds.has(g.texture.mediaId)) fail(`组合「${t.name}」的贴图组「${g.name}」`, `找不到媒体 ${g.texture.mediaId}`);
+    for (const o of t.objects ?? []) for (const a of o.media ?? []) {
+      if (a && !mediaIds.has(a.mediaId)) fail(`组合「${t.name}」的物件「${o.name}」`, `找不到媒体 ${a.mediaId}`);
+    }
   }
   num(w.session, 'session');
   if (w.playerMapId !== null && w.playerMapId !== undefined) str(w.playerMapId, 'playerMapId');

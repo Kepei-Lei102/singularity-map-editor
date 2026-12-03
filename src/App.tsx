@@ -5,7 +5,7 @@ import { SessionAI } from './components/SessionAI';
 import { SkillPanel } from './components/SkillPanel';
 import { listenPlayerDecisions } from './rules/consent';
 import { canEditMap, getRealWorld, getUI, getWorld, redo, selectedObjectIds, setUI, toast, undo, update, useUI, useWorld, type Mode, type Tab } from './core/store';
-import { copyObjectsToClipboard, exportWorldJson, autoLoadFromLauncher, checkDiskTarget, deleteMapObjects, exportProject, findMap, hasBackup, importAnyFile, pasteObjectsFromClipboard, restoreBackup, saveToDisk, startFreshWorld } from './runtime/actions';
+import { copyObjectsToClipboard, exportWorldJson, autoLoadFromLauncher, checkDiskTarget, deleteMapObjects, exportProject, findMap, hasBackup, hasObjectClipboard, importAnyFile, pasteObjectsFromClipboard, restoreBackup, saveToDisk, startFreshWorld } from './runtime/actions';
 import { demoWorld, emptyWorld } from './core/defaults';
 import { broadcastWorld, listenAsEditor, openPlayerWindow, send } from './runtime/sync';
 import { saveFailedNow, storageOK } from './core/store';
@@ -204,6 +204,14 @@ function Editor() {
         <OnlinePanel />
         <button title="撤销 ⌘Z" onClick={undo}>↶</button>
         <button title="重做 ⇧⌘Z" onClick={redo}>↷</button>
+        {hasObjectClipboard() && canEditMap(ui) && !ui.trial && (
+          <button title="把剪贴板里的一整组贴到当前地图中心" onClick={() => {
+            const m = findMap(getWorld(), ui.mapId);
+            if (!m) return;
+            const r = pasteObjectsFromClipboard(m.id, Math.floor(m.width / 2), Math.floor(m.height / 2));
+            if ('error' in r) toast(r.error);
+          }}>粘贴整组</button>
+        )}
         <details className="menu">
           <summary>文件</summary>
           <div className="menu-body" onClick={(e) => (e.currentTarget.parentElement as HTMLDetailsElement).open = false}>

@@ -32,7 +32,7 @@ function fixture() {
     { ...api.newObject('object', 1, 1, 2, 1), id: 'o1', name: '柜子', height: 1 },
     { ...api.newObject('object', 5, 1, 2, 1), id: 'o2', name: '柜子2', height: 1.5 },
     { ...api.newObject('zone', 8, 3, 2, 2), id: 'z1', name: '触发区' },
-    { ...api.newObject('object', 1, 6, 3, 1), id: 'w1', name: '墙', height: 2.4, geometry: { kind: 'wall', a: { x: 1, y: 6 }, b: { x: 4, y: 6 }, material: 'wall', thickness: 100 } },
+    { ...api.newObject('object', 1, 6, 3, 1), id: 'w1', name: '墙', height: 2.4, geometry: { kind: 'wall', a: { x: 3, y: 18 }, b: { x: 12, y: 18 }, material: 'wall', thickness: 100 } },
   ];
   const sw3 = m.width * 3;
   m.groups = [
@@ -43,11 +43,21 @@ function fixture() {
   return api.getWorld().maps.find((x) => x.id === m.id);
 }
 
-test('框选只收相交的非建筑物件，按高度给主选', () => {
+test('框选收相交的物件和墙门，按高度排序；整组移动仍只拿普通物件', () => {
   const m = fixture();
   assert.deepEqual(api.objectsInRect(m, { x: 0, y: 0, w: 7, h: 2 }), ['o2', 'o1']);
   assert.deepEqual(api.objectsInRect(m, { x: 7, y: 2, w: 3, h: 3 }), ['z1']);
-  assert.deepEqual(api.objectsInRect(m, { x: 0, y: 5, w: 10, h: 3 }), [], '建筑墙不参与框选');
+  assert.deepEqual(api.objectsInRect(m, { x: 0, y: 5, w: 10, h: 3 }), ['w1']);
+  assert.deepEqual(api.clampObjectGroupDelta(m, ['w1', 'o1'], 99, 99), { dx: 21, dy: 14 }, '墙留在原地，只夹普通物件');
+});
+
+test('带 1/3 锚点的整组 clamp 不向外取整', () => {
+  const w = api.emptyWorld();
+  const m = w.maps[0];
+  m.objects = [{ ...api.newObject('object', 1, 1, 1, 1), id: 'a', anchor: { x: 2, y: 0 } }];
+  api.replaceWorld(w);
+  const cur = api.getWorld().maps[0];
+  assert.deepEqual(api.clampObjectGroupDelta(cur, ['a'], -2, 0), { dx: -1, dy: 0 });
 });
 
 test('整组位移夹在地图内，所有件的相对位置不变', () => {
@@ -152,7 +162,7 @@ test('整组统一高度/颜色只改普通物件，一步撤销', () => {
 function comboFixture() {
   const w = api.emptyWorld();
   const m = w.maps[0];
-  const wall = { ...api.newObject('object', 0, 0, 4, 1), id: 'wall', name: '墙', height: 2.4, states: ['固定'], blocksWhen: [],
+  const wall = { ...api.newObject('object', 0, 0, 4, 1), id: 'wall', name: '墙', height: 2.4, states: ['固定'],
     geometry: { kind: 'wall', a: { x: 0, y: 18 }, b: { x: 12, y: 18 }, material: 'wall', thickness: 100 } };
   const door = { ...api.newObject('object', 0, 0, 1, 1), id: 'door', name: '门', height: 2.4, states: ['关闭', '打开'], blocksWhen: [0],
     opening: { wallId: 'wall', offset: 6, width: 3, openStates: [1] } };
@@ -186,7 +196,7 @@ test('组合模板自动补墙门，整套放下、旋转、镜像', () => {
   assert.deepEqual({ x: newCab.x, y: newCab.y }, { x: 3, y: 2 });
   assert.equal(newWall.geometry.a.y, newWall.geometry.b.y);
 
-  api.stampCombo(w.maps[1].id, cid, 0, 0, 90, false);
+  api.stampCombo(w.maps[1].id, cid, 2, 8, 90, false);
   const m3 = api.getWorld().maps.find((m) => m.id === 'm2');
   const rotated = m3.objects.filter((o) => o.geometry?.kind === 'wall').at(-1);
   assert.equal(rotated.geometry.a.x, rotated.geometry.b.x, '旋转 90° 后墙变竖');
@@ -203,4 +213,125 @@ test('组合模板自动补墙门，整套放下、旋转、镜像', () => {
 
   api.undo();
   assert.equal(api.getWorld().maps.find((m) => m.id === 'm2').objects.filter((o) => o.geometry?.kind === 'wall').length, 2, '镜像那次一步撤销');
+});
+
+test('多墙房间可以框选/Shift 加选并存成组合模板', () => {
+  const w = api.emptyWorld();
+  const m = w.maps[0];
+  m.objects = [
+    { ...api.newObject('object', 0, 0, 4, 1), id: 'wall-a', name: '北墙', height: 2.4, states: ['固定'], blocksWhen: [],
+      geometry: { kind: 'wall', a: { x: 0, y: 0 }, b: { x: 12, y: 0 }, material: 'wall', thickness: 100 } },
+    { ...api.newObject('object', 0, 0, 1, 4), id: 'wall-b', name: '西墙', height: 2.4, states: ['固定'], blocksWhen: [],
+      geometry: { kind: 'wall', a: { x: 0, y: 0 }, b: { x: 0, y: 12 }, material: 'wall', thickness: 100 } },
+    { ...api.newObject('object', 1, 1, 2, 1), id: 'cab', name: '柜子', height: 1 },
+  ];
+  api.replaceWorld(w);
+  const map = api.getWorld().maps[0];
+  const picked = api.objectsInRect(map, { x: 0, y: 0, w: 5, h: 5 });
+  assert.deepEqual(picked, ['wall-a', 'wall-b', 'cab']);
+  const cid = api.saveComboFromSelection(map.id, picked);
+  assert.ok(cid);
+  const combo = api.getWorld().combos.find((c) => c.id === cid);
+  assert.equal(combo.objects.filter((o) => o.geometry).length, 2, '两面墙都进模板');
+  assert.equal(combo.objects.filter((o) => o.name === '柜子').length, 1);
+});
+
+test('组合落点不能把新墙压到目标图既有棋子或家具上', () => {
+  const w = api.emptyWorld();
+  const m = w.maps[0];
+  m.objects = [
+    { ...api.newObject('object', 0, 0, 4, 1), id: 'wall', name: '墙', height: 2.4, states: ['固定'],
+      geometry: { kind: 'wall', a: { x: 0, y: 1 }, b: { x: 12, y: 1 }, material: 'wall', thickness: 100 } },
+  ];
+  const m2 = JSON.parse(JSON.stringify(m));
+  m2.id = 'm2'; m2.name = '二楼'; m2.objects = []; m2.groups = []; m2.tokens = [];
+  w.maps.push(m2);
+  api.replaceWorld(w);
+  const cid = api.saveComboFromSelection(m.id, ['wall']);
+  assert.ok(cid);
+  const before = JSON.parse(JSON.stringify(api.getWorld()));
+  const dst = before.maps.find((x) => x.id === 'm2');
+  // 墙在子格 y=1，厚度会压到 0 号格中心；棋子放在这里就该被拒。
+  dst.tokens = [{ id: 't1', pcId: null, name: '人', color: '#fff', x: 0, y: 0 }];
+  api.replaceWorld(before);
+  const r = api.stampCombo('m2', cid, 0, 0);
+  assert.ok('error' in r, '新墙压到既有棋子必须拒绝');
+  assert.match(r.error, /有人|家具/);
+  assert.equal(api.getWorld().maps.find((x) => x.id === 'm2').objects.length, 0, '拒绝后不落半套');
+});
+
+test('复制会清掉运行时辨识，anchor 粘贴不会越界', () => {
+  const w = api.emptyWorld();
+  const src = w.maps[0];
+  src.objects = [
+    { ...api.newObject('object', 22, 2, 1, 1), id: 'a', name: '柜子', anchor: { x: 2, y: 0 }, identity: { party: true } },
+  ];
+  const dst = JSON.parse(JSON.stringify(src));
+  dst.id = 'm2'; dst.name = '二楼'; dst.objects = []; dst.groups = []; dst.tokens = [];
+  w.maps.push(dst);
+  api.replaceWorld(w);
+  assert.equal(api.copyObjectsToClipboard(src.id, ['a']), 1);
+  const ids = api.pasteObjectsFromClipboard('m2', 23, 2);
+  assert.ok(Array.isArray(ids));
+  const cur = api.getWorld().maps.find((m) => m.id === 'm2');
+  const copy = cur.objects.find((o) => o.id === ids[0]);
+  assert.equal(copy.identity, undefined, '新物件不能继承已辨识');
+  assert.deepEqual(copy.anchor, { x: 2, y: 0 });
+  assert.ok(copy.x + copy.anchor.x / 3 + copy.w <= cur.width + 1e-9, '锚点脚印不越界');
+});
+
+test('带锚点的单件存组合后，靠右落点和镜像都能放下', () => {
+  const w = api.emptyWorld();
+  const m = w.maps[0];
+  m.objects = [{ ...api.newObject('object', 22, 2, 1, 1), id: 'a', name: '柜子', anchor: { x: 2, y: 0 } }];
+  api.replaceWorld(w);
+  const mapId = api.getWorld().maps[0].id;
+  const cid = api.saveComboFromSelection(mapId, ['a']);
+  assert.ok(cid);
+  const combo = api.getWorld().combos.find((c) => c.id === cid);
+  assert.equal(combo.w, 2, '包围盒包含 2/3 小格偏移');
+  const ids = api.stampCombo(mapId, cid, 23, 2);
+  assert.ok(Array.isArray(ids), '靠右落点应夹回地图内');
+  const created = api.getWorld().maps[0].objects.find((o) => o.id === ids[0]);
+  assert.ok(created.x + created.anchor.x / 3 + created.w <= 24 + 1e-9);
+  const mirrored = api.stampCombo(mapId, cid, 23, 2, 0, true);
+  assert.ok(Array.isArray(mirrored), '镜像后仍应能放下');
+});
+
+test('组合模板的坏墙门几何和缺失媒体会在工程校验时被拒绝', () => {
+  const base = { id: 'c-bad', name: '坏模板', w: 2, h: 2, createdAt: 0 };
+  const wall = { ...api.newObject('object', 0, 0, 2, 1), id: 'w', name: '墙', states: ['固定'],
+    geometry: { kind: 'wall', a: { x: 0, y: 0 }, b: { x: 6, y: 0 }, material: 'wall', thickness: 100 } };
+  const door = { ...api.newObject('object', 0, 0, 1, 1), id: 'd', name: '门', states: ['关闭', '打开'], blocksWhen: [0],
+    opening: { wallId: 'missing', offset: 0, width: 2, openStates: [1] } };
+  const w = api.emptyWorld();
+  w.combos = [{ ...base, objects: [wall, door] }];
+  assert.throws(() => api.checkWorld(w), /模板里没有这面墙/);
+
+  const w2 = api.emptyWorld();
+  w2.combos = [{ ...base, objects: [wall], groups: [{ id: 'g', name: '贴图', cells: [0], texture: { mediaId: 'gone' } }] }];
+  assert.throws(() => api.checkWorld(w2), /找不到媒体 gone/);
+});
+
+test('撤销/重做后选择不会指向已经不存在的物件', () => {
+  const m = fixture();
+  api.setUI({ selection: { type: 'object', mapId: m.id, id: 'o1', ids: ['o1'] } });
+  api.update((d) => { d.maps.find((x) => x.id === m.id).objects = d.maps.find((x) => x.id === m.id).objects.filter((o) => o.id !== 'o1'); });
+  api.undo(); // o1 回来，选择仍有效
+  assert.equal(api.getUI().selection?.type, 'object');
+  api.redo(); // o1 又没了，选择应收成 null
+  assert.equal(api.getUI().selection, null);
+});
+
+test('滑块棋盘的块不能通过整组对齐挪动', () => {
+  const w = api.emptyWorld();
+  const m = w.maps[0];
+  m.objects = [
+    { ...api.newObject('object', 1, 1, 1, 1), id: 'a', name: '滑块 A' },
+    { ...api.newObject('object', 3, 1, 1, 1), id: 'b', name: '滑块 B' },
+  ];
+  m.slidingPuzzles = [{ id: 'p', name: '滑块', x: 0, y: 0, w: 6, h: 4, objectIds: ['a', 'b'], targetId: 'a', goal: { x: 1, y: 1 } }];
+  api.replaceWorld(w);
+  assert.equal(api.alignObjects(m.id, ['a', 'b'], 'left'), 0);
+  assert.deepEqual(api.getWorld().maps[0].objects.map((o) => o.x), [1, 3]);
 });

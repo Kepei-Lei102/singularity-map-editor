@@ -52,8 +52,6 @@ export function Sidebar() {
         ))}
       </Section>
 
-      <PrefabPanel />
-
       <Section title="工具">
         <div className="tool-groups">
           {GROUP_ORDER.map((g) => {
@@ -180,6 +178,8 @@ export function Sidebar() {
           </>
         )}
       </Section>
+
+      <PrefabPanel />
 
       {ui.showNumbers && cur && (
         <Section title="图例">

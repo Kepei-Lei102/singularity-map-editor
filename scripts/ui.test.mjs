@@ -840,3 +840,12 @@ test('store：D100 改动在 individual/grouped 下也同步 seen', () => {
     }
   }
 });
+
+test('组合模板/元件库变化会让画布重渲染（否则 ghost 预览拿到旧 world）', () => {
+  const w = api.emptyWorld();
+  const base = { world: w, map: w.maps[0], mode: 'edit' };
+  const withCombo = { ...w, combos: [{ id: 'c', name: '组合', w: 1, h: 1, objects: [] }] };
+  const withPrefab = { ...w, prefabs: [{ id: 'p', name: '元件', w: 1, h: 1 }] };
+  assert.equal(api.sameCanvasInputs(base, { ...base, world: withCombo }), false);
+  assert.equal(api.sameCanvasInputs(base, { ...base, world: withPrefab }), false);
+});
