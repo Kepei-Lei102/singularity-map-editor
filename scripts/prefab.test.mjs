@@ -360,3 +360,45 @@ test('库文件：先识别是不是库文件；覆盖导入能整体换掉全�
   localStorage.removeItem('ts-prefab-catalog');
   api.__resetPrefabCatalog();
 });
+
+const draft = (name, category, opts = {}) => ({ key: `${category}\u0000${name}`, name, category, extras: [], ...opts });
+
+test('批量导入计划：已经完整的跳过，弱目录按组认，缺名字/缺用途分开估请求', () => {
+  const f1 = fakeFile('素材/新建文件夹/A-1.png');
+  const f2 = fakeFile('素材/新建文件夹/A-2.png');
+  const drafts = [
+    draft('床', '家具/卧室', { top: fakeFile('家具/卧室/床-顶视.png') }),
+    draft('IMG_3001', '新建文件夹', { top: fakeFile('新建文件夹/柜子-顶视.png') }),
+    draft('IMG_2041', '', { top: fakeFile('IMG_2041.png') }),
+    draft('椅子', '家具/卧室', { top: fakeFile('家具/卧室/椅子-顶视.png'), extras: [f1, f2] }),
+    draft('只有立面', '家具/卧室', { front: fakeFile('家具/卧室/只有立面-立面.png') }),
+  ];
+  const plan = api.planDraftAI(drafts);
+  assert.equal(plan.total, 5);
+  assert.equal(plan.complete, 1);
+  assert.equal(plan.needs, 4);
+  assert.equal(plan.folderGroups, 1);
+  assert.equal(plan.folderRequests, 1);
+  assert.equal(plan.itemNeeds, 2, '空分类 + 弱目录里名字是 IMG 的');
+  assert.equal(plan.roleGroups, 1);
+  assert.equal(plan.requests, 3);
+
+  const stats = api.importStats(drafts);
+  assert.deepEqual({ total: stats.total, ready: stats.ready, needConfirm: stats.needConfirm, missingTop: stats.missingTop, unresolved: stats.unresolved },
+    { total: 5, ready: 1, needConfirm: 4, missingTop: 1, unresolved: 2 });
+
+  const skipped = new Set([drafts[0].key]);
+  assert.equal(api.planDraftAI(drafts, skipped).complete, 0);
+});
+
+test('批量导入：zip 外层目录可识别去根，zip 名/弱目录做默认建议', () => {
+  const files = [fakeFile('素材/家具/床.png'), fakeFile('素材/杂物/箱.png'), fakeFile('素材/readme.txt')];
+  assert.equal(api.commonRootOf(files), '素材');
+  assert.equal(api.suggestStripRoot('素材.zip', files), true);
+  assert.equal(api.suggestStripRoot('随便起的.zip', files), true, '「素材」是弱目录壳，默认去掉');
+  const realRoot = [fakeFile('家具/床.png'), fakeFile('家具/柜.png')];
+  assert.equal(api.suggestStripRoot('家具.zip', realRoot), false, '真正的分类根不自动去掉');
+  assert.equal(api.suggestStripRoot('家具备份.zip', realRoot), false, '根目录是真正的分类，不默认去掉');
+  assert.equal(api.commonRootOf([fakeFile('家具/床.png'), fakeFile('杂物/箱.png')]), null);
+  assert.equal(api.commonRootOf([fakeFile('床.png')]), null);
+});

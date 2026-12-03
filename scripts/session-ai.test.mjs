@@ -423,3 +423,82 @@ test('AI 自动整理：文件夹分类优先、只在下面细化；默认名�
   assert.equal(clear.name, '木床', '作者起好的名字不动');
   assert.deepEqual(api.parseDraftReply('{"drafts":{"d0":{"name":"木床","category":"家具/卧室/床"}}}'), { d0: { name: '木床', category: '家具/卧室/床' } });
 });
+
+test('批量导入：文件夹级分类只发代表图，返回基础分类', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    let body;
+    globalThis.fetch = async (url, opts) => {
+      if (url === '/__ai-session') return jsonResponse({ token: 'transport-token' });
+      body = JSON.parse(opts.body);
+      return jsonResponse({ text: '{"folders":{"f0":{"category":"家具/卧室"},"f1":"地面/砖"}}' });
+    };
+    const items = [
+      { id: 'f0', folder: '新建文件夹', count: 3, names: ['床', '柜子'], paths: ['新建文件夹/床.png', '新建文件夹/柜子.png'], image: 'data:image/jpeg;base64,F0' },
+      { id: 'f1', folder: '新建文件夹2', count: 2, names: ['砖'], paths: ['新建文件夹2/砖.png'], image: 'data:image/jpeg;base64,F1' },
+    ];
+    const r = await api.requestFolderClassify({ protocol: 'responses', baseURL: 'https://api.openai.com/v1', model: 'gpt-test' }, items, 'one-shot-key', new AbortController().signal, ['家具/卧室']);
+    assert.deepEqual(r, { f0: { category: '家具/卧室' }, f1: { category: '地面/砖' } });
+    assert.equal(body.images.length, 2);
+    assert.equal(body.images[0].dataUrl, 'data:image/jpeg;base64,F0');
+    assert.match(body.context, /id=f0 文件夹=新建文件夹/);
+    assert.ok(body.context.includes('只给共同的基础分类'));
+    assert.equal(api.buildFolderContext(items, ['家具/卧室']), body.context);
+    assert.deepEqual(api.parseFolderReply('{"folders":{"f0":"家具/卧室"}}'), { f0: { category: '家具/卧室' } });
+    assert.match(api.parseFolderReply('{"folders":{"bad":"x"}}').error, /没给出/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('批量导入：同一件多图一次判角色，图片真的带 data URL', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    let body;
+    globalThis.fetch = async (url, opts) => {
+      if (url === '/__ai-session') return jsonResponse({ token: 'transport-token' });
+      body = JSON.parse(opts.body);
+      return jsonResponse({ text: '{"groups":{"g0":{"i0":"top","i1":"front"},"g1":{"i0":"shadow"}}}' });
+    };
+    const groups = [
+      { id: 'g0', name: '床', category: '家具/卧室', images: [
+        { id: 'ktop', path: '床-顶视.png', image: '', role: 'top' },
+        { id: 'i0', path: '床-1.png', image: 'data:image/jpeg;base64,R0' },
+        { id: 'i1', path: '床-2.png', image: 'data:image/jpeg;base64,R1' },
+      ] },
+      { id: 'g1', name: '镜子', category: '家具/卧室', images: [
+        { id: 'i0', path: '镜子-影.png', image: 'data:image/jpeg;base64,R2' },
+      ] },
+    ];
+    const r = await api.requestRoleClassify({ protocol: 'responses', baseURL: 'https://api.openai.com/v1', model: 'gpt-test' }, groups, 'one-shot-key', new AbortController().signal);
+    assert.deepEqual(r, { g0: { i0: 'top', i1: 'front' }, g1: { i0: 'shadow' } });
+    assert.equal(body.images.length, 3, '已知用途只当上下文，不重复发给模型');
+    assert.deepEqual(body.images.map((x) => x.dataUrl), ['data:image/jpeg;base64,R0', 'data:image/jpeg;base64,R1', 'data:image/jpeg;base64,R2']);
+    assert.match(body.context, /组 id=g0 名字=床/);
+    assert.ok(body.context.includes('ktop=顶视'));
+    assert.ok(body.context.includes('top') && body.context.includes('shadow'));
+    assert.deepEqual(api.parseRoleReply('{"groups":{"g0":{"i0":"top","i9":"bogus"}}}'), { g0: { i0: 'top' } });
+    assert.match(api.parseRoleReply('{"groups":{"g0":{"i0":"bogus"}}}').error, /没给出/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('批量导入 AI 缓存：同一张图/名字/分类不重复请求', async () => {
+  const originalFetch = globalThis.fetch;
+  api.clearImportAICache();
+  try {
+    let calls = 0;
+    globalThis.fetch = async (url) => {
+      if (url === '/__ai-session') return jsonResponse({ token: 'transport-token' });
+      calls++;
+      return jsonResponse({ text: '{"drafts":{"d0":{"category":"家具/卧室/床"}}}' });
+    };
+    const item = { id: 'd0', name: '床', category: '新建文件夹', folder: '新建文件夹', image: 'data:image/jpeg;base64,CACHE' };
+    const settings = { protocol: 'responses', baseURL: 'https://api.openai.com/v1', model: 'gpt-test' };
+    const r1 = await api.requestDraftClassify(settings, [item], 'one-shot-key', new AbortController().signal, [], true);
+    const r2 = await api.requestDraftClassify(settings, [item], 'one-shot-key', new AbortController().signal, [], true);
+    assert.deepEqual(r1, { d0: { category: '家具/卧室/床' } });
+    assert.deepEqual(r2, r1);
+    assert.equal(calls, 1, '第二次命中缓存，不发索引请求');
+    const different = await api.requestDraftClassify(settings, [{ ...item, category: '别的' }], 'one-shot-key', new AbortController().signal, [], true);
+    assert.deepEqual(different, { d0: { category: '家具/卧室/床' } });
+    assert.equal(calls, 2, '分类变了就不复用旧建议');
+  } finally { api.clearImportAICache(); globalThis.fetch = originalFetch; }
+});

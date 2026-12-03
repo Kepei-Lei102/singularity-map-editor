@@ -9,6 +9,7 @@ import { storeBlobStatus } from './media';
 import { imageDims } from './mediaSlot';
 import { appendToGlobal } from './prefabLib';
 import { addPrefabsToProject } from './actions';
+import { isGenericDraftName, isWeakCategory } from './indexAI';
 
 export type ImportRole = 'top' | 'front' | 'shadow';
 export interface ImportFile { path: string; file: Blob }
@@ -106,6 +107,110 @@ export function parseImportFiles(files: readonly ImportFile[], opts: { stripRoot
 /** 草稿涉及的所有文件（给 AI 读结构用）。 */
 export function draftPaths(d: ImportDraft): string[] {
   return [d.top, d.front, d.shadow, ...d.extras].filter((f): f is ImportFile => !!f).map((f) => f.path);
+}
+
+/** 分类是空的，或者只是「素材 / 新建文件夹」这种弱目录。 */
+export function draftNeedsCategory(d: ImportDraft): boolean {
+  return !d.category.trim() || isWeakCategory(d.category);
+}
+export function draftNeedsName(d: ImportDraft): boolean {
+  return isGenericDraftName(d.name);
+}
+/** 不需要 AI 也能直接确认：有顶视、没有待定图、分类具体、名字不是相机默认名。 */
+export function draftIsComplete(d: ImportDraft): boolean {
+  return !!d.top && !d.extras.length && !draftNeedsCategory(d) && !draftNeedsName(d);
+}
+
+export interface DraftAIPlan {
+  total: number;
+  complete: number;
+  needs: number;
+  /** 弱目录组数，一组发一张代表图。 */
+  folderGroups: number;
+  folderRequests: number;
+  /** 需要逐件补分类/名字的件数。 */
+  itemNeeds: number;
+  itemRequests: number;
+  /** 有未标用途图的件数，这些要判 top/front/shadow。 */
+  roleGroups: number;
+  roleRequests: number;
+  requests: number;
+}
+
+/** 预估 AI 要做多少事：已经完整的直接沿用，弱目录先按组认，剩下才逐件看。 */
+export function planDraftAI(drafts: readonly ImportDraft[], skipped: ReadonlySet<string> = new Set()): DraftAIPlan {
+  const active = drafts.filter((d) => !skipped.has(d.key) && !!(d.top || d.front || d.shadow || d.extras.length));
+  const complete = active.filter(draftIsComplete).length;
+  const weakFolders = new Map<string, ImportDraft[]>();
+  for (const d of active) {
+    if (d.category && isWeakCategory(d.category)) {
+      const list = weakFolders.get(d.category) ?? [];
+      list.push(d);
+      weakFolders.set(d.category, list);
+    }
+  }
+  const itemCandidates = active.filter((d) => {
+    if (draftIsComplete(d)) return false;
+    if (d.category && isWeakCategory(d.category)) return draftNeedsName(d);
+    return draftNeedsCategory(d) || draftNeedsName(d);
+  });
+  const roleGroups = active.filter((d) => d.extras.length > 0).length;
+  const folderRequests = Math.ceil(weakFolders.size / 12);
+  const itemRequests = Math.ceil(itemCandidates.length / 12);
+  const roleRequests = Math.ceil(roleGroups / 4);
+  return {
+    total: active.length,
+    complete,
+    needs: active.length - complete,
+    folderGroups: weakFolders.size,
+    folderRequests,
+    itemNeeds: itemCandidates.length,
+    itemRequests,
+    roleGroups,
+    roleRequests,
+    requests: folderRequests + itemRequests + roleRequests,
+  };
+}
+
+export interface ImportStats {
+  total: number;
+  ready: number;
+  needConfirm: number;
+  missingTop: number;
+  unresolved: number;
+}
+
+/** 导入确认摘要：多少件已经完整、多少件还要看、多少件缺顶视。 */
+export function importStats(drafts: readonly ImportDraft[], skipped: ReadonlySet<string> = new Set()): ImportStats {
+  const active = drafts.filter((d) => !skipped.has(d.key));
+  const ready = active.filter((d) => !!d.top && !d.extras.length && !draftNeedsCategory(d) && !draftNeedsName(d)).length;
+  return {
+    total: active.length,
+    ready,
+    needConfirm: active.length - ready,
+    missingTop: active.filter((d) => !d.top).length,
+    unresolved: active.reduce((n, d) => n + d.extras.length, 0),
+  };
+}
+
+/** zip 里所有图片共有的最外层目录；没有就 null。 */
+export function commonRootOf(files: readonly ImportFile[]): string | null {
+  const roots = new Set(files
+    .filter((f) => IMAGE_EXT.test(baseNameOf(f.path)))
+    .map((f) => {
+      const path = f.path.replace(/\\/g, '/');
+      return path.includes('/') ? path.split('/')[0] : '';
+    }));
+  if (roots.size !== 1) return null;
+  const root = [...roots][0];
+  return root || null;
+}
+
+/** zip 默认要不要去根：只有「素材/图片/新建文件夹」这种壳才自动去掉；真正的分类根保留，作者可在窗口里改。 */
+export function suggestStripRoot(fileName: string, files: readonly ImportFile[]): boolean {
+  const root = commonRootOf(files);
+  if (!root) return false;
+  return isWeakCategory(root);
 }
 
 /** 把一条 extras 指定成某用途。原来占着这个位置的文件退回 extras。 */

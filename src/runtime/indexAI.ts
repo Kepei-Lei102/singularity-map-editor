@@ -4,6 +4,7 @@
 import { getWorld, update } from '../core/store';
 import type { MediaMeta, ObjectPrefab, World } from '../core/types';
 import { normalizeCategory } from '../core/util';
+import type { ImportRole } from './prefabImport';
 
 export interface IndexAssignments {
   media: Record<string, string>;
@@ -209,7 +210,8 @@ export function isGenericDraftName(name: string): boolean {
 // AI 只能在现有文件夹分类下面细化，或给同一条；不能把「家具/卧室」降成「家具」。
 const categoryRelated = (cur: string, next: string) => next === cur || next.startsWith(`${cur}/`);
 // 「素材 / 新建文件夹 / 未分类」这种不是作者真正分的类，允许 AI 换掉。
-const weakCategory = (cur: string) => /^(?:新建文件夹|新建|未命名|未分类|待分类|素材|图片|图像|assets?|images?|pictures?)$/i.test(cur);
+export const isWeakCategory = (cur: string) => /^(?:新建文件夹|新建|未命名|未分类|待分类|素材|图片|图像|assets?|images?|pictures?)$/i.test(cur);
+const weakCategory = isWeakCategory;
 
 /** 把 AI 建议合进一条草稿：文件夹分类优先，AI 只能在它下面细化；名字只补默认名。 */
 export function mergeDraftSuggestion(
@@ -231,17 +233,261 @@ export function mergeDraftSuggestion(
   };
 }
 
+// 重复的图/文件夹/角色组合不再重复问模型：键只存上下文哈希 + AI 配置，图片本身不进缓存。
+// 默认关闭，批量导入窗口显式打开；测试和复制清单不受缓存影响。
+const IMPORT_AI_CACHE_KEY = 'ts-import-ai-cache-v1';
+const IMPORT_AI_CACHE_LIMIT = 400;
+let importAICacheMemory: Record<string, unknown> | null = null;
+
+function importAICacheStore(): Record<string, unknown> {
+  if (importAICacheMemory) return importAICacheMemory;
+  try {
+    const raw = typeof localStorage === 'undefined' ? null : localStorage.getItem(IMPORT_AI_CACHE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    importAICacheMemory = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+  } catch { importAICacheMemory = {}; }
+  return importAICacheMemory;
+}
+function persistImportAICache(): void {
+  try {
+    const store = importAICacheStore();
+    const keys = Object.keys(store);
+    if (keys.length > IMPORT_AI_CACHE_LIMIT) for (const key of keys.slice(0, keys.length - IMPORT_AI_CACHE_LIMIT)) delete store[key];
+    if (typeof localStorage !== 'undefined') localStorage.setItem(IMPORT_AI_CACHE_KEY, JSON.stringify(store));
+  } catch { /* 存不下就算了，内存缓存还在 */ }
+}
+/** 清空批量导入的 AI 缓存（设置变更或作者想重问时用）。 */
+export function clearImportAICache(): void {
+  importAICacheMemory = {};
+  try { if (typeof localStorage !== 'undefined') localStorage.removeItem(IMPORT_AI_CACHE_KEY); } catch { /* ignore */ }
+}
+function importAIHash(text: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(36);
+}
+function importAICacheKey(kind: string, settings: IndexAISettings, payload: string): string {
+  return `${kind}|${settings.protocol}|${settings.baseURL}|${settings.model}|${importAIHash(payload)}`;
+}
+function readImportAICache<T>(key: string): T | undefined {
+  const value = importAICacheStore()[key];
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as T : undefined;
+}
+function writeImportAICache(key: string, value: unknown): void {
+  importAICacheStore()[key] = value;
+  persistImportAICache();
+}
+
 export async function requestDraftClassify(
   settings: IndexAISettings, items: readonly DraftGuessItem[], apiKey: string, signal: AbortSignal,
-  existing: readonly string[] = [],
+  existing: readonly string[] = [], useCache = false,
 ): Promise<Record<string, DraftSuggestion> | { error: string }> {
   if (!items.length) return { error: '没有可看的图。' };
   if (items.length > 16) return { error: '一次最多看 16 张。' };
-  const text = await requestIndexAI(settings, buildDraftContext(items, existing), apiKey, signal,
-    items.map((it) => ({ name: it.id, dataUrl: it.image })));
+  const hits: Record<string, DraftSuggestion> = {};
+  const pending: DraftGuessItem[] = [];
+  const pendingKeys = new Map<string, string>();
+  for (const it of items) {
+    const key = importAICacheKey('draft', settings, [it.name, it.category ?? '', it.folder ?? '', (it.paths ?? []).join('|'), it.image].join('\u0000'));
+    const hit = useCache ? readImportAICache<DraftSuggestion>(key) : undefined;
+    if (hit) hits[it.id] = hit;
+    else { pending.push(it); pendingKeys.set(it.id, key); }
+  }
+  if (!pending.length) return hits;
+  const text = await requestIndexAI(settings, buildDraftContext(pending, existing), apiKey, signal,
+    pending.map((it) => ({ name: it.id, dataUrl: it.image })));
   const parsed = parseDraftReply(text);
   if ('error' in parsed) return parsed;
-  const allowed = new Set(items.map((it) => it.id));
-  const known = Object.fromEntries(Object.entries(parsed).filter(([id]) => allowed.has(id)));
-  return Object.keys(known).length ? known : { error: 'AI 没给出清单里的分类。' };
+  const allowed = new Set(pending.map((it) => it.id));
+  const known = Object.fromEntries(Object.entries(parsed).filter(([id]) => allowed.has(id))) as Record<string, DraftSuggestion>;
+  if (!Object.keys(known).length) return { error: 'AI 没给出清单里的分类。' };
+  for (const [id, suggestion] of Object.entries(known)) {
+    const key = pendingKeys.get(id);
+    if (key) writeImportAICache(key, suggestion);
+    hits[id] = suggestion;
+  }
+  return hits;
+}
+
+
+/** 文件夹级整理：同一个弱目录里的东西先认一个基础分类，再逐件补，不用每张都看。 */
+export interface FolderGuessItem {
+  id: string;
+  folder: string;
+  count: number;
+  names: string[];
+  paths: string[];
+  image: string;
+}
+export interface FolderSuggestion { category?: string }
+
+export function buildFolderContext(items: readonly FolderGuessItem[], existing: readonly string[] = []): string {
+  const lines = items.map((it, i) => {
+    const paths = it.paths.slice(0, 8).join('、');
+    const names = it.names.slice(0, 8).join('、');
+    return `${i + 1}. id=${it.id} 文件夹=${it.folder || '（根目录）'} 件数=${it.count} 名字=${names} 文件=${paths}`;
+  });
+  return `这是《奇点之后》地图编辑器「批量导入」按文件夹分好的组。图 1 对应第 1 组，依次对应。
+
+请**先读文件夹和文件名结构**，给每组一个基础分类：
+- 文件夹名本身就是作者给的分类；可以在它下面补更具体的一层，但不要换到无关的大类。
+- 一组里可能混着不同小类，只给共同的基础分类（例如 家具/卧室），不要硬套成某一个具体物件。
+- 分类路径最多三层，用 / 隔开；不确定就写 ""。
+- 名字里的 -顶视 / -立面 / -影子 是用途，不是分类。
+
+只返回一个 JSON，不要解释：
+{"folders":{"f0":{"category":"家具/卧室"}}}
+只写下面出现过的 id；可以只写 category。
+
+## 清单
+${lines.join('\n')}
+
+## 已有分类
+${existing.length ? existing.map((c) => `- ${c}`).join('\n') : '（还没有）'}
+`;
+}
+
+export function parseFolderReply(text: string): Record<string, FolderSuggestion> | { error: string } {
+  const raw = text?.trim() ?? '';
+  if (!raw) return { error: 'AI 没有返回内容。' };
+  const fence = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const body = (fence ? fence[1] : raw).trim();
+  let data: unknown;
+  try { data = JSON.parse(body); } catch { return { error: 'AI 的回复不是合法 JSON。' }; }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return { error: 'AI 的回复顶层要是对象。' };
+  const folders = (data as { folders?: unknown }).folders;
+  if (!folders || typeof folders !== 'object' || Array.isArray(folders)) return { error: 'AI 的回复里没有 folders。' };
+  const out: Record<string, FolderSuggestion> = {};
+  for (const [id, value] of Object.entries(folders as Record<string, unknown>)) {
+    if (!/^f\d+$/.test(id)) continue;
+    if (typeof value === 'string') { if (value.trim()) out[id] = { category: value.trim() }; continue; }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const v = value as { category?: unknown };
+    if (typeof v.category === 'string' && v.category.trim()) out[id] = { category: v.category.trim() };
+  }
+  if (!Object.keys(out).length) return { error: 'AI 没给出任何文件夹分类。' };
+  return out;
+}
+
+export async function requestFolderClassify(
+  settings: IndexAISettings, items: readonly FolderGuessItem[], apiKey: string, signal: AbortSignal,
+  existing: readonly string[] = [], useCache = false,
+): Promise<Record<string, FolderSuggestion> | { error: string }> {
+  if (!items.length) return { error: '没有可认的文件夹。' };
+  if (items.length > 12) return { error: '一次最多认 12 个文件夹。' };
+  const hits: Record<string, FolderSuggestion> = {};
+  const pending: FolderGuessItem[] = [];
+  const pendingKeys = new Map<string, string>();
+  for (const it of items) {
+    const key = importAICacheKey('folder', settings, [it.folder, String(it.count), it.names.join('|'), it.paths.join('|'), it.image].join('\u0000'));
+    const hit = useCache ? readImportAICache<FolderSuggestion>(key) : undefined;
+    if (hit) hits[it.id] = hit;
+    else { pending.push(it); pendingKeys.set(it.id, key); }
+  }
+  if (!pending.length) return hits;
+  const text = await requestIndexAI(settings, buildFolderContext(pending, existing), apiKey, signal,
+    pending.map((it) => ({ name: it.id, dataUrl: it.image })));
+  const parsed = parseFolderReply(text);
+  if ('error' in parsed) return parsed;
+  const allowed = new Set(pending.map((it) => it.id));
+  const known = Object.fromEntries(Object.entries(parsed).filter(([id]) => allowed.has(id))) as Record<string, FolderSuggestion>;
+  if (!Object.keys(known).length) return { error: 'AI 没给出清单里的文件夹分类。' };
+  for (const [id, suggestion] of Object.entries(known)) {
+    const key = pendingKeys.get(id);
+    if (key) writeImportAICache(key, suggestion);
+    hits[id] = suggestion;
+  }
+  return hits;
+}
+
+
+/** 同一件东西里没标用途的几张图：让 AI 一次判 top / front / shadow。 */
+export interface RoleGuessImage { id: string; path: string; image: string; role?: ImportRole }
+export interface RoleGuessGroup { id: string; name: string; category?: string; images: RoleGuessImage[] }
+export type RoleAssignment = Record<string, Record<string, ImportRole>>;
+
+export function buildRoleContext(groups: readonly RoleGuessGroup[]): string {
+  const lines = groups.map((g, i) => {
+    const known = g.images.filter((img) => img.role).map((img) => `${img.id}=${img.role === 'top' ? '顶视' : img.role === 'front' ? '立面' : '影子'}`);
+    const unknown = g.images.filter((img) => !img.role).map((img) => `${img.id}=${img.path.split('/').pop() ?? img.path}`);
+    return `${i + 1}. 组 id=${g.id} 名字=${g.name} 分类=${g.category || '（空）'} 已知用途=${known.length ? known.join('、') : '（无）'} 待判=${unknown.length ? unknown.join('、') : '（无）'}`;
+  });
+  const order = groups.flatMap((g) => g.images.filter((img) => !img.role).map((img) => `${g.id}/${img.id} ${img.path.split('/').pop() ?? img.path}`));
+  return `这是《奇点之后》地图编辑器「批量导入」里同一件物件的几张图。图按下面「图片顺序」发给你，对应每组里的待判图。
+
+请判断每张没标用途的图是什么：
+- "top" = 顶视/俯视，从正上方看；
+- "front" = 立面/正面，从侧面看；
+- "shadow" = 影子/剪影。
+- 已知用途不要改；只给「待判」里的图选一个用途。
+- 拿不准的图不要写，留着手动选；不要为了填满而瞎猜。
+
+只返回一个 JSON，不要解释：
+{"groups":{"g0":{"i0":"top","i1":"front"}}}
+组 id 和图片 id 必须用下面出现过的；只写有把握的。
+
+## 图片顺序
+${order.length ? order.map((x, i) => `${i + 1}. ${x}`).join('\n') : '（没有待判的图）'}
+
+## 分组
+${lines.join('\n')}
+`;
+}
+
+export function parseRoleReply(text: string): RoleAssignment | { error: string } {
+  const raw = text?.trim() ?? '';
+  if (!raw) return { error: 'AI 没有返回内容。' };
+  const fence = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const body = (fence ? fence[1] : raw).trim();
+  let data: unknown;
+  try { data = JSON.parse(body); } catch { return { error: 'AI 的回复不是合法 JSON。' }; }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return { error: 'AI 的回复顶层要是对象。' };
+  const groups = (data as { groups?: unknown }).groups;
+  if (!groups || typeof groups !== 'object' || Array.isArray(groups)) return { error: 'AI 的回复里没有 groups。' };
+  const out: RoleAssignment = {};
+  const roles = new Set<ImportRole>(['top', 'front', 'shadow']);
+  for (const [gid, value] of Object.entries(groups as Record<string, unknown>)) {
+    if (!/^g\d+$/.test(gid) || !value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const row: Record<string, ImportRole> = {};
+    for (const [iid, rawRole] of Object.entries(value as Record<string, unknown>)) {
+      if (!/^i\d+$/.test(iid)) continue;
+      const role = typeof rawRole === 'string' ? rawRole : (rawRole && typeof rawRole === 'object' && !Array.isArray(rawRole) ? (rawRole as { role?: unknown }).role : undefined);
+      if (typeof role === 'string' && roles.has(role as ImportRole)) row[iid] = role as ImportRole;
+    }
+    if (Object.keys(row).length) out[gid] = row;
+  }
+  if (!Object.keys(out).length) return { error: 'AI 没给出任何用途。' };
+  return out;
+}
+
+export async function requestRoleClassify(
+  settings: IndexAISettings, groups: readonly RoleGuessGroup[], apiKey: string, signal: AbortSignal,
+  useCache = false,
+): Promise<RoleAssignment | { error: string }> {
+  if (!groups.length) return { error: '没有要判的图。' };
+  const hits: RoleAssignment = {};
+  const pending: RoleGuessGroup[] = [];
+  const pendingKeys = new Map<string, string>();
+  for (const g of groups) {
+    const payload = [g.name, g.category ?? '', g.images.map((img) => `${img.id}:${img.role ?? ''}:${img.path}:${img.image}`).join('|')].join('\u0000');
+    const key = importAICacheKey('role', settings, payload);
+    const hit = useCache ? readImportAICache<Record<string, ImportRole>>(key) : undefined;
+    if (hit) hits[g.id] = hit;
+    else { pending.push(g); pendingKeys.set(g.id, key); }
+  }
+  if (!pending.length) return hits;
+  const images = pending.flatMap((g) => g.images.filter((img) => !img.role).map((img) => ({ name: `${g.id}/${img.id}`, dataUrl: img.image })));
+  if (images.length > 16) return { error: '一次最多判 16 张图。' };
+  const text = await requestIndexAI(settings, buildRoleContext(pending), apiKey, signal, images);
+  const parsed = parseRoleReply(text);
+  if ('error' in parsed) return parsed;
+  const allowed = new Set(pending.map((g) => g.id));
+  const known = Object.fromEntries(Object.entries(parsed).filter(([id]) => allowed.has(id))) as RoleAssignment;
+  if (!Object.keys(known).length) return { error: 'AI 没给出清单里的用途。' };
+  for (const [id, row] of Object.entries(known)) {
+    const key = pendingKeys.get(id);
+    if (key) writeImportAICache(key, row);
+    hits[id] = row;
+  }
+  return hits;
 }

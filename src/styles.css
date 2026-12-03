@@ -637,6 +637,11 @@ label.check.off { opacity: 0.45; }
 .pf-scope-btn { flex: 1; padding: 4px 8px; border: 1px solid var(--border); border-radius: 5px; background: transparent; color: var(--muted); cursor: pointer; }
 .pf-scope-btn.on { color: var(--text); border-color: var(--accent); background: var(--panel-2, rgba(255,255,255,.06)); }
 .pf-import-modal { max-height: 86vh; overflow: auto; }
+.pf-import-summary { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0; }
+.pf-chip { font-size: 11px; line-height: 1.5; padding: 1px 6px; border: 1px solid var(--border); border-radius: 10px; color: var(--muted); }
+.pf-chip.ok { color: var(--ok); border-color: var(--ok); }
+.pf-chip.warn { color: #c66; border-color: #c66; }
+.pf-import-accept { color: var(--accent); border-color: var(--accent); }
 .pf-import-list { max-height: 300px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; margin: 8px 0; }
 .pf-import-row { display: flex; gap: 8px; padding: 8px; border-bottom: 1px solid var(--border); align-items: flex-start; }
 .pf-import-row:last-child { border-bottom: 0; }

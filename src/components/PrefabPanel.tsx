@@ -5,9 +5,17 @@ import {
   renamePrefab, saveObjectToGlobal, savePrefabFromObject, setMediaCategory, setPrefabCategory,
 } from '../runtime/actions';
 import { applyGlobalAssignments, removeGlobalPrefab, setGlobalMediaCategory, updateGlobalPrefab, usePrefabCatalog } from '../runtime/prefabLib';
-import { assignImportRole, commitImport, draftPaths, makeThumbnail, parseImportFiles, ROLE_LABEL, type ImportDraft, type ImportFile, type ImportRole } from '../runtime/prefabImport';
+import {
+  assignImportRole, commonRootOf, commitImport, draftIsComplete, draftNeedsCategory, draftNeedsName, draftPaths, importStats, makeThumbnail,
+  parseImportFiles, planDraftAI, ROLE_LABEL, suggestStripRoot,
+  type ImportDraft, type ImportFile, type ImportRole,
+} from '../runtime/prefabImport';
 import { inspectLibraryZip, type LibraryInfo } from '../runtime/prefabFile';
-import { applyIndexReply, buildIndexContext, buildIndexContextFor, collectCategories, collectCategoriesOf, mergeDraftSuggestion, parseIndexReply, requestDraftClassify, requestIndexAI, type DraftGuessItem } from '../runtime/indexAI';
+import {
+  applyIndexReply, buildIndexContext, buildIndexContextFor, collectCategories, collectCategoriesOf, isWeakCategory,
+  mergeDraftSuggestion, parseIndexReply, requestDraftClassify, requestFolderClassify, requestIndexAI, requestRoleClassify,
+  type DraftGuessItem, type FolderGuessItem, type RoleGuessGroup,
+} from '../runtime/indexAI';
 import { loadAdvisorSettings, saveAdvisorSettings, type AdvisorSettings } from '../runtime/sessionAI';
 import { useBlobUrl } from '../runtime/media';
 import type { ObjectPrefab } from '../core/types';
@@ -65,6 +73,8 @@ export function PrefabPanel() {
   const [aiErr, setAiErr] = useState('');
   const [impOpen, setImpOpen] = useState(false);
   const [drafts, setDrafts] = useState<ImportDraft[]>([]);
+  const [impFiles, setImpFiles] = useState<ImportFile[]>([]);
+  const [impStripRoot, setImpStripRoot] = useState(false);
   const [impTarget, setImpTarget] = useState<'project' | 'global'>('project');
   const [impW, setImpW] = useState(1);
   const [impH, setImpH] = useState(1);
@@ -105,6 +115,11 @@ export function PrefabPanel() {
     const needle = q.trim().toLowerCase();
     return !needle || m.name.toLowerCase().includes(needle) || (m.category ?? '').toLowerCase().includes(needle);
   }), [images, cat, q]);
+
+  const aiPlan = useMemo(() => planDraftAI(drafts, impSkipped), [drafts, impSkipped]);
+  const stats = useMemo(() => importStats(drafts, impSkipped), [drafts, impSkipped]);
+  const impRoot = useMemo(() => commonRootOf(impFiles), [impFiles]);
+  const canAcceptAll = stats.total > 0 && stats.missingTop === 0 && stats.unresolved === 0;
 
   // 上千件时不全画：只渲染前 240 个，搜索/分类缩小范围。DOM 再多大就会卡滚动。
   const CAP = 240;
@@ -171,7 +186,7 @@ export function PrefabPanel() {
   }
 
   function openImporter() {
-    setImpOpen(true); setDrafts([]); setImpNote(''); setImpSkipped(new Set());
+    setImpOpen(true); setDrafts([]); setImpFiles([]); setImpStripRoot(false); setImpNote(''); setImpSkipped(new Set());
     setImpTarget(scope === 'project' && !edit ? 'global' : scope); setImpW(1); setImpH(1); setImpHeight(1);
   }
 
@@ -179,9 +194,17 @@ export function PrefabPanel() {
     const LIMIT = 400;
     if (files.length > LIMIT) { const err = `一次最多 ${LIMIT} 张，这次有 ${files.length} 张；先挑一个更小的文件夹。`; setImpNote(err); return err; }
     if (!files.length) { const err = '这个文件夹/zip 里没有图片。'; setImpNote(err); return err; }
+    setImpFiles(files); setImpStripRoot(stripRoot);
     setDrafts(parseImportFiles(files, { stripRoot }));
     setImpNote('');
     return undefined;
+  }
+
+  function changeStripRoot(next: boolean) {
+    setImpStripRoot(next);
+    setDrafts(parseImportFiles(impFiles, { stripRoot: next }));
+    setImpSkipped(new Set());
+    setImpNote(next && impRoot ? `已去掉最外层目录「${impRoot}」。` : '保留最外层目录。');
   }
 
   function pickFolder(e: React.ChangeEvent<HTMLInputElement>) {
@@ -204,7 +227,10 @@ export function PrefabPanel() {
     e.target.value = '';
     if (!file) return;
     setImpBusy(true); setImpNote('正在读 zip…');
-    try { useFiles(await readZipImages(file), false); }
+    try {
+      const files = await readZipImages(file);
+      useFiles(files, suggestStripRoot(file.name, files));
+    }
     catch (err) { setImpNote(`zip 读不了：${err instanceof Error ? err.message : '格式不对'}`); }
     finally { setImpBusy(false); }
   }
@@ -220,7 +246,7 @@ export function PrefabPanel() {
       if (!info) {
         // 没有 library.json：这是普通图片 zip，走批量导入，不再要求作者手动拆。
         const files = await readZipImages(file);
-        const err = useFiles(files, false);
+        const err = useFiles(files, suggestStripRoot(file.name, files));
         if (err) { setLibNote(err); return; }
         setImpOpen(true); setImpTarget('global'); setImpW(1); setImpH(1); setImpHeight(1);
         setImpSkipped(new Set());
@@ -274,8 +300,15 @@ export function PrefabPanel() {
     setImpBusy(true); setImpNote('正在导入…');
     const r = await commitImport(selected, { w: impW, h: impH, height: impHeight }, impTarget);
     setImpBusy(false);
-    setImpNote(`导入了 ${r.prefabs} 件物件、${r.media} 张图${r.skipped.length ? `；跳过 ${r.skipped.length} 件：${r.skipped.slice(0, 3).join('、')}${r.skipped.length > 3 ? '…' : ''}` : ''}${r.errors.length ? `；出错：${r.errors.slice(0, 2).join('；')}` : ''}。`);
-    if (r.prefabs) toast(impTarget === 'global' ? '已导入全局库' : '已导入本工程');
+    const note = `导入了 ${r.prefabs} 件物件、${r.media} 张图${r.skipped.length ? `；跳过 ${r.skipped.length} 件：${r.skipped.slice(0, 3).join('、')}${r.skipped.length > 3 ? '…' : ''}` : ''}${r.errors.length ? `；出错：${r.errors.slice(0, 2).join('；')}` : ''}。`;
+    setImpNote(note);
+    if (r.prefabs) {
+      toast(impTarget === 'global' ? '已导入全局库' : '已导入本工程');
+      // 全部成功就收窗，避免再点一次重复导入；有跳过/出错时留着让作者补。
+      if (!r.skipped.length && !r.errors.length) {
+        setDrafts([]); setImpFiles([]); setImpOpen(false);
+      }
+    }
   }
 
   async function exportLib() {
@@ -292,16 +325,81 @@ export function PrefabPanel() {
   }
 
   async function aiOrganizeAll() {
-    const candidates = drafts.filter((d) => !impSkipped.has(d.key) && !!(d.top || d.front || d.shadow || d.extras.length));
-    if (!candidates.length) { setImpNote('没有可看的图。'); return; }
+    if (impAiBusy) return;
+    const active = drafts.filter((d) => !impSkipped.has(d.key) && !!(d.top || d.front || d.shadow || d.extras.length));
+    if (!active.length) { setImpNote('没有可看的图。'); return; }
+    const plan = planDraftAI(drafts, impSkipped);
+    if (!plan.needs) { setImpNote('文件夹和命名已经完整，不用 AI。'); return; }
+    if (!plan.requests) { setImpNote('没有能自动补的项：缺顶视/缺用途的图请在下面手动指定。'); return; }
+
     setImpAiBusy(true); setImpNote('正在读文件夹和命名，准备缩略图…');
     const controller = new AbortController();
     impAiAbort.current = controller;
-    let done = 0, catChanged = 0, nameChanged = 0;
+    const working = drafts.map((d) => ({ ...d }));
+    const activeKeys = new Set(active.map((d) => d.key));
+    let folderChanged = 0, catChanged = 0, nameChanged = 0, roleFilled = 0, roleTop = 0;
+    let processed = 0;
+
     try {
-      // 每批 12 件：网关一次最多看 16 张，留一点余量。
-      for (let start = 0; start < candidates.length; start += 12) {
-        const chunk = candidates.slice(start, start + 12);
+      // 1) 弱目录先按组认：一组只发一张代表图，认完套给整组，不用每张都看。
+      const weakFolders = new Map<string, ImportDraft[]>();
+      for (const d of active) {
+        if (!d.category || !isWeakCategory(d.category)) continue;
+        const list = weakFolders.get(d.category) ?? [];
+        list.push(d);
+        weakFolders.set(d.category, list);
+      }
+      const folderEntries = [...weakFolders.entries()];
+      for (let start = 0; start < folderEntries.length; start += 12) {
+        const chunk = folderEntries.slice(start, start + 12);
+        const items: FolderGuessItem[] = [];
+        const meta = new Map<string, { keys: string[]; folder: string }>();
+        for (const [folder, list] of chunk) {
+          const sample = list.find((d) => d.top || d.front || d.shadow || d.extras[0]);
+          if (!sample) continue;
+          const file = sample.top ?? sample.front ?? sample.shadow ?? sample.extras[0];
+          try {
+            const image = await makeThumbnail(file.file);
+            const id = `f${items.length}`;
+            items.push({
+              id, folder, count: list.length,
+              names: list.map((d) => d.name).slice(0, 8),
+              paths: list.flatMap(draftPaths).slice(0, 12),
+              image,
+            });
+            meta.set(id, { keys: list.map((d) => d.key), folder });
+          } catch { /* 代表图读不出来，整组留给逐件看 */ }
+        }
+        if (!items.length) continue;
+        setImpNote(`AI 正在认文件夹 ${Math.min(start + chunk.length, folderEntries.length)}/${folderEntries.length} 组…`);
+        const r = await requestFolderClassify(aiSettings, items, impAiKey, controller.signal, cats, true);
+        if ('error' in r && typeof r.error === 'string') throw new Error(r.error);
+        const suggestions = r as Record<string, { category?: string }>;
+        for (const [id, suggestion] of Object.entries(suggestions)) {
+          const m = meta.get(id);
+          if (!m) continue;
+          for (const key of m.keys) {
+            const idx = working.findIndex((d) => d.key === key);
+            if (idx < 0) continue;
+            const merged = mergeDraftSuggestion(working[idx], suggestion);
+            if (merged.changedCategory) {
+              working[idx] = { ...working[idx], category: merged.category };
+              folderChanged++;
+            }
+          }
+        }
+        processed += items.length;
+      }
+      if (folderChanged) setDrafts([...working]);
+
+      // 2) 逐件只补还缺的：空分类、弱目录没被认出来、或名字还是 IMG_1234。
+      const itemCandidates = working.filter((d) => {
+        if (!activeKeys.has(d.key) || draftIsComplete(d)) return false;
+        if (d.category && isWeakCategory(d.category)) return true;
+        return draftNeedsCategory(d) || draftNeedsName(d);
+      });
+      for (let start = 0; start < itemCandidates.length; start += 12) {
+        const chunk = itemCandidates.slice(start, start + 12);
         const items: DraftGuessItem[] = [];
         const keyById = new Map<string, string>();
         for (const d of chunk) {
@@ -321,33 +419,89 @@ export function PrefabPanel() {
           } catch { /* 这张读不出来，跳过 */ }
         }
         if (!items.length) continue;
-        setImpNote(`AI 正在整理 ${Math.min(start + chunk.length, candidates.length)}/${candidates.length} 件…`);
-        const r = await requestDraftClassify(aiSettings, items, impAiKey, controller.signal, cats);
+        setImpNote(`AI 正在整理 ${Math.min(start + chunk.length, itemCandidates.length)}/${itemCandidates.length} 件…`);
+        const r = await requestDraftClassify(aiSettings, items, impAiKey, controller.signal, cats, true);
         if ('error' in r && typeof r.error === 'string') throw new Error(r.error);
         const suggestions = r as Record<string, { name?: string; category?: string }>;
-        const updates = new Map<string, { name: string; category: string }>();
         for (const [id, suggestion] of Object.entries(suggestions)) {
           const key = keyById.get(id);
-          const draft = key ? chunk.find((d) => d.key === key) : null;
-          if (!key || !draft) continue;
-          const merged = mergeDraftSuggestion(draft, suggestion);
+          if (!key) continue;
+          const idx = working.findIndex((d) => d.key === key);
+          if (idx < 0) continue;
+          const merged = mergeDraftSuggestion(working[idx], suggestion);
           if (merged.changedCategory) catChanged++;
           if (merged.changedName) nameChanged++;
-          updates.set(key, { name: merged.name, category: merged.category });
+          working[idx] = { ...working[idx], name: merged.name, category: merged.category };
         }
-        if (updates.size) {
-          setDrafts((list) => list.map((d) => {
-            const u = updates.get(d.key);
-            return u ? { ...d, name: u.name, category: u.category } : d;
-          }));
-        }
-        done += items.length;
+        processed += items.length;
       }
-      const noTop = drafts.filter((d) => !impSkipped.has(d.key) && !d.top).length;
-      setImpNote(`AI 看了 ${done} 件：${catChanged} 件补/细化分类，${nameChanged} 件改了默认名${noTop ? `；${noTop} 件缺顶视，仍需在下面指定` : ''}。确认名字/分类/尺寸后点「导入」。`);
+      if (catChanged || nameChanged) setDrafts([...working]);
+
+      // 3) 同一件里没标用途的图，一次判 top / front / shadow；已定的用途不动。
+      const roleCandidates = working.filter((d) => activeKeys.has(d.key) && d.extras.length > 0);
+      let roleIndex = 0;
+      while (roleIndex < roleCandidates.length) {
+        const groups: RoleGuessGroup[] = [];
+        const meta = new Map<string, { key: string; files: Map<string, ImportFile> }>();
+        const chunk = roleCandidates.slice(roleIndex, roleIndex + 4);
+        for (const d of chunk) {
+          const images: Array<{ id: string; path: string; image: string; role?: ImportRole }> = [];
+          const files = new Map<string, ImportFile>();
+          // 已知用途只给 AI 当上下文，不发给它；它只判 extras。
+          for (const role of ['top', 'front', 'shadow'] as ImportRole[]) {
+            const known = d[role];
+            if (known) images.push({ id: `k${role}`, path: known.path, image: '', role });
+          }
+          let unresolvedNo = 0;
+          for (const f of d.extras.slice(0, 4)) {
+            try {
+              const image = await makeThumbnail(f.file);
+              const iid = `i${unresolvedNo++}`;
+              images.push({ id: iid, path: f.path, image });
+              files.set(iid, f);
+            } catch { /* 这张读不出来，留给手动 */ }
+          }
+          if (!files.size) continue;
+          const id = `g${groups.length}`;
+          groups.push({ id, name: d.name, category: d.category, images });
+          meta.set(id, { key: d.key, files });
+        }
+        roleIndex += chunk.length;
+        if (!groups.length) continue;
+        setImpNote(`AI 正在判角色 ${Math.min(roleIndex, roleCandidates.length)}/${roleCandidates.length} 组…`);
+        const r = await requestRoleClassify(aiSettings, groups, impAiKey, controller.signal, true);
+        if ('error' in r && typeof r.error === 'string') throw new Error(r.error);
+        const suggestions = r as Record<string, Record<string, ImportRole>>;
+        for (const [gid, roles] of Object.entries(suggestions)) {
+          const m = meta.get(gid);
+          if (!m) continue;
+          const idx = working.findIndex((d) => d.key === m.key);
+          if (idx < 0) continue;
+          let d = working[idx];
+          const used = new Set<string>();
+          for (const [iid, role] of Object.entries(roles)) {
+            const file = m.files.get(iid);
+            if (!file || used.has(file.path) || d[role]) continue;
+            d = assignImportRole(d, file, role);
+            used.add(file.path);
+            roleFilled++;
+            if (role === 'top') roleTop++;
+          }
+          working[idx] = d;
+        }
+        processed += groups.length;
+      }
+      setDrafts([...working]);
+
+      const finalActive = working.filter((d) => !impSkipped.has(d.key));
+      const noTop = finalActive.filter((d) => !d.top).length;
+      const unresolved = finalActive.reduce((n, d) => n + d.extras.length, 0);
+      const resolved = finalActive.length - noTop;
+      setImpNote(`AI 整理完：${folderChanged + catChanged} 件补/细化分类，${nameChanged} 件改名，${roleFilled} 张图判了用途${roleTop ? `（其中 ${roleTop} 件补了顶视）` : ''}（${resolved}/${finalActive.length} 件已有顶视）${noTop ? `；还有 ${noTop} 件缺顶视` : ''}${unresolved ? `；${unresolved} 张还没定用途` : ''}。确认后点「接受全部并导入」。`);
     } catch (err) {
       if (!controller.signal.aborted) {
-        setImpNote(`AI 自动整理失败：${err instanceof Error ? err.message : '未知错误'}${done ? `（已整理 ${done} 件，可继续确认）` : ''}`);
+        setDrafts([...working]);
+        setImpNote(`AI 自动整理失败：${err instanceof Error ? err.message : '未知错误'}${processed ? `（已处理 ${processed} 项，可继续确认）` : ''}`);
       }
     } finally {
       setImpAiBusy(false); impAiAbort.current = null; setImpAiKey('');
@@ -605,6 +759,16 @@ export function PrefabPanel() {
             </div>
             <input ref={folderInput} type="file" multiple style={{ display: 'none' }} onChange={pickFolder} />
             <input ref={zipInput} type="file" accept=".zip,application/zip" style={{ display: 'none' }} onChange={pickZip} />
+            {impRoot && (
+              <div className="inline">
+                <label className="hint" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                  <input type="checkbox" checked={impStripRoot} disabled={impAiBusy || impBusy} style={{ width: 'auto' }}
+                    onChange={(e) => changeStripRoot(e.target.checked)} />
+                  去掉最外层目录「{impRoot}」
+                </label>
+                <span className="hint">{impStripRoot ? '分类从下一层开始' : '保留它作为分类第一层'}</span>
+              </div>
+            )}
             <div className="inline">
               <label>脚印 <input type="number" min={1} max={200} value={impW} style={{ width: 54 }}
                 onChange={(e) => setImpW(Math.max(1, Math.round(Number(e.target.value) || 1)))} /> × <input type="number" min={1} max={200} value={impH} style={{ width: 54 }}
@@ -614,17 +778,35 @@ export function PrefabPanel() {
             </div>
             <div className="inline">
               <input type="password" style={{ flex: 1 }} placeholder="API Key（AI 自动整理用；只用于这次请求）"
-                value={impAiKey} onChange={(e) => setImpAiKey(e.target.value)} autoComplete="off" />
-              <button className="small" disabled={impAiBusy || !drafts.some((d) => d.top || d.front || d.shadow || d.extras.length)} onClick={aiOrganizeAll}>{impAiBusy ? '正在整理…' : 'AI 自动整理'}</button>
+                value={impAiKey} disabled={impAiBusy} onChange={(e) => setImpAiKey(e.target.value)} autoComplete="off" />
+              <button className="small" disabled={impAiBusy || !drafts.length || aiPlan.requests === 0} onClick={aiOrganizeAll}>{impAiBusy ? '正在整理…' : 'AI 自动整理'}</button>
             </div>
-            <div className="hint">AI 先读文件夹和 <code>-顶视 / -立面 / -影子</code> 命名，再整批补分类和名字；整批分多次请求，每批 12 件；只发 160px 缩略图。整理完你确认名字/分类/尺寸，再点导入。</div>
+            <div className="hint">AI 只整理要整理的部分：弱目录按组认一张代表图，逐件补还缺的分类/名字，再给同组多图判用途；文件夹和命名已经完整的直接沿用。只发 160px 缩略图，整理完你确认后导入。</div>
+            {drafts.length > 0 && (
+              <div className="hint">
+                {aiPlan.needs === 0
+                  ? `文件夹和命名已经完整：${aiPlan.complete} 件不用 AI。`
+                  : aiPlan.requests === 0
+                    ? `没有能自动补的项；${aiPlan.needs} 件缺顶视或用途，请在下面手动指定。`
+                    : `AI 将整理 ${aiPlan.needs}/${aiPlan.total} 件，约 ${aiPlan.requests} 次请求；${aiPlan.complete} 件直接沿用文件夹/命名。重复内容命中缓存会少发。`}
+              </div>
+            )}
+            {drafts.length > 0 && (
+              <div className="pf-import-summary">
+                <span className="pf-chip">共 {stats.total} 件</span>
+                <span className="pf-chip ok">已完整 {stats.ready}</span>
+                <span className="pf-chip">需确认 {stats.needConfirm}</span>
+                {stats.missingTop > 0 && <span className="pf-chip warn">缺顶视 {stats.missingTop}</span>}
+                {stats.unresolved > 0 && <span className="pf-chip">待定 {stats.unresolved} 张</span>}
+              </div>
+            )}
             {drafts.length > 0 && (
               <div className="pf-import-list">
                 {drafts.slice(0, 120).map((d) => {
                   const skipped = impSkipped.has(d.key);
                   return (
                     <div className={`pf-import-row ${skipped ? 'off' : ''}`} key={d.key}>
-                      <input type="checkbox" checked={!skipped} title="不勾就不导入这件"
+                      <input type="checkbox" checked={!skipped} disabled={impAiBusy || impBusy} title="不勾就不导入这件"
                         onChange={(e) => setImpSkipped((prev) => {
                           const next = new Set(prev);
                           if (e.target.checked) next.delete(d.key); else next.add(d.key);
@@ -632,8 +814,8 @@ export function PrefabPanel() {
                         })} />
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div className="inline">
-                          <input className="pf-import-name" value={d.name} onChange={(e) => patchDraft(d.key, { name: e.target.value })} />
-                          <input list="pf-cat-list" className="pf-import-cat" value={d.category} placeholder="分类"
+                          <input className="pf-import-name" disabled={impAiBusy || impBusy} value={d.name} onChange={(e) => patchDraft(d.key, { name: e.target.value })} />
+                          <input list="pf-cat-list" className="pf-import-cat" disabled={impAiBusy || impBusy} value={d.category} placeholder="分类"
                             onChange={(e) => patchDraft(d.key, { category: e.target.value })} />
                         </div>
                         <div className="pf-roles">
@@ -645,7 +827,7 @@ export function PrefabPanel() {
                         {d.extras.map((f) => (
                           <div className="pf-import-extra" key={f.path}>
                             <span className="pf-import-file" title={f.path}>{f.path.split('/').pop()}</span>
-                            <select defaultValue="" onChange={(e) => {
+                            <select defaultValue="" disabled={impAiBusy || impBusy} onChange={(e) => {
                               const role = e.target.value as ImportRole | '';
                               if (role) setDraftRole(d.key, f, role);
                             }}>
@@ -666,13 +848,17 @@ export function PrefabPanel() {
             )}
             {drafts.length > 120 && <div className="hint">只画前 120 件（共 {drafts.length} 件），导入仍会带上其余已识别的。</div>}
             {impNote && <div className="hint">{impNote}</div>}
+            {stats.missingTop > 0 && <div className="hint" style={{ color: '#c66' }}>还有 {stats.missingTop} 件缺顶视：点「导入」会跳过它们；先补一张，或用 AI 判角色。</div>}
+            {stats.unresolved > 0 && <div className="hint">还有 {stats.unresolved} 张没定用途：定完才能「接受全部并导入」；直接「导入」会忽略这些图。</div>}
             <div className="inline">
-              <label>导入到 <select value={impTarget} onChange={(e) => setImpTarget(e.target.value as 'project' | 'global')}>
+              <label>导入到 <select value={impTarget} disabled={impBusy || impAiBusy} onChange={(e) => setImpTarget(e.target.value as 'project' | 'global')}>
                 <option value="project" disabled={!edit}>本工程{edit ? '' : '（只读时不可）'}</option>
                 <option value="global">全局库（跨工程）</option>
               </select></label>
-              <button className="small" disabled={impBusy || !drafts.length} onClick={runImport}>{impBusy ? '正在…' : '导入'}</button>
-              <button className="small" disabled={impBusy} onClick={() => setImpOpen(false)}>关闭</button>
+              <button className={`small ${canAcceptAll ? 'pf-import-accept' : ''}`} disabled={impBusy || impAiBusy || !drafts.length} onClick={runImport}>
+                {impBusy ? '正在…' : canAcceptAll ? '接受全部并导入' : '导入'}
+              </button>
+              <button className="small" disabled={impBusy || impAiBusy} onClick={() => setImpOpen(false)}>关闭</button>
             </div>
           </div>
         </div>
