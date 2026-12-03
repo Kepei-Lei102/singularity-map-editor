@@ -101,6 +101,7 @@ textarea { resize: vertical; }
 .center { flex: 1; position: relative; min-width: 0; }
 .canvas-wrap { position: absolute; inset: 0; overflow: hidden; }
 .canvas-wrap canvas { display: block; touch-action: none; }
+.map-marquee { position: absolute; z-index: 2; pointer-events: none; border: 1px solid var(--accent); background: rgba(255, 209, 102, 0.12); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35) inset; }
 .map-badge, .help, .banner {
   position: absolute; left: 10px; padding: 4px 10px; border-radius: 6px;
   background: rgba(20, 20, 26, 0.85); border: 1px solid var(--line); pointer-events: none;
@@ -609,6 +610,10 @@ label.check.off { opacity: 0.45; }
 .pf-cat { display: flex; justify-content: space-between; align-items: center; gap: 6px; width: 100%; background: transparent; border: 0; color: var(--muted); font-size: 12px; padding: 3px 8px; cursor: pointer; border-radius: 4px; text-align: left; }
 .pf-cat.on { background: #3a3220; color: var(--accent); }
 .pf-count { color: var(--muted); font-size: 11px; flex: none; }
+.pf-combos { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 10px; background: rgba(255,255,255,0.02); }
+.pf-combo-title { font-weight: 600; font-size: 13px; margin-bottom: 6px; }
+.pf-combo-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 7px; font-size: 11px; color: var(--muted); }
+.pf-combo-tools select { width: auto; padding: 2px 4px; }
 .pf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; }
 .pf-tile { position: relative; border: 1px solid var(--line); border-radius: 8px; background: var(--panel2); }
 .pf-tile.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }

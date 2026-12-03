@@ -11,7 +11,7 @@ import {
   deleteMap, duplicateMap, fillEmptyCells, findMap, giveMapKnowledge, reshapeMaps, setVisionMode, findObj, fireAttach, hideSecret, itemsAt, jumpTo, resizeMap, revealSecret,
   revealObjectIdentity, hideObjectIdentity, sameSel, setObjectEnabled, setObjectState, setObjectStates, resetRoom, applyRoomLayout, moveSlidingObject, deleteMapObject,
   addCellGroup, deleteCellGroup, renameCellGroup, setCellGroupTexture, setCellGroupFit, setCellGroupTile, setCellGroupOpacity, setCellGroupZ, setObjectTexture, clearObjectTexture, offerDeleteOrphanBlob,
-  applyObjectLook, copyObjectLook, setObjectFrontTexture, savePrefabFromObject,
+  applyObjectLook, copyObjectLook, setObjectFrontTexture, savePrefabFromObject, copyObjectsToClipboard, hasObjectClipboard, pasteObjectsFromClipboard, alignObjects, setObjectsHeight, setObjectsColor,
 } from '../runtime/actions';
 import { imageDims, dimsLabel, fitsSlot, ROLE_LABEL, SLOT_LABEL, slotProblem, type MediaSlot } from '../runtime/mediaSlot';
 import { checkSlidingMove, seesSlidingObject, slidingPuzzleForObject } from '../scene/sliding';
@@ -66,7 +66,7 @@ export function Inspector() {
       <StackList world={w} map={map} ui={ui} />
       {!body && (
         <>
-          {sel?.type === 'cell' && sel.mapId === map.id && <CellInfo world={w} map={map} x={sel.x} y={sel.y} />}
+          {sel?.type === 'cell' && sel.mapId === map.id && <CellInfo world={w} map={map} x={sel.x} y={sel.y} editable={canEditMap(ui)} />}
           <MapInspector world={w} map={map} editable={canEditMap(ui)} />
         </>
       )}
@@ -304,7 +304,7 @@ function StackList({ world, map, ui }: { world: World; map: GameMap; ui: UIState
   );
 }
 
-function CellInfo({ world, map, x, y }: { world: World; map: GameMap; x: number; y: number }) {
+function CellInfo({ world, map, x, y, editable }: { world: World; map: GameMap; x: number; y: number; editable: boolean }) {
   const i = y * map.width + x;
   const t = world.terrains.find((t) => t.id === map.cells[i]);
   const fog = ['没去过', '看得见', '记忆（灰）'][map.fog[i]] ?? '?';
@@ -324,6 +324,12 @@ function CellInfo({ world, map, x, y }: { world: World; map: GameMap; x: number;
         <button className="small" onClick={() => update((d) => { const m = findMap(d, map.id); if (m) m.spawn = { x, y }; })}>
           {map.spawn?.x === x && map.spawn?.y === y ? '⚑ 已是试玩出生点' : '设为试玩出生点'}
         </button>
+        {editable && hasObjectClipboard() && (
+          <button className="small" onClick={() => {
+            const r = pasteObjectsFromClipboard(map.id, x, y);
+            if ('error' in r) toast(r.error);
+          }}>粘贴剪贴板里的整组到这里（⌘V）</button>
+        )}
       </div>
     </Section>
   );
@@ -457,17 +463,40 @@ export function BatchObjectsPanel({ world, mapId, ids, primaryId, ui }: {
   const images = world.media.filter((m) => m.mime.startsWith('image/'));
   const withTexture = picked.filter((o) => map?.groups?.some((g) => g.objectId === o.id && g.texture)).length;
   const primaryTex = map?.groups?.find((g) => g.objectId === primaryId)?.texture;
+  const [bulkHeight, setBulkHeight] = useState(primary?.height ?? 1);
+  const [bulkColor, setBulkColor] = useState(primary?.color ?? '#c8a06a');
   const apply = (patch: Parameters<typeof applyObjectLook>[2]) => {
     const n = applyObjectLook(mapId, ids, patch).length;
     toast(n ? `套到 ${n} 件` : '这批里没有能贴外观的物件（建筑墙不算）');
   };
   return (
     <Section title={`批量套图 · ${picked.length} 件`}>
-      <div className="hint">Shift / ⌘ 点物件可以加进这一组，再点一次取消。当前主选：{primary?.name ?? primaryId}。
+      <div className="hint">空白处左键拖 = 框选；Shift / ⌘ 点物件可以加进这一组，再点一次取消。
+        按住组里任一件拖动 = 整组移动（一步撤销）。当前主选：{primary?.name ?? primaryId}。
         已贴图 {withTexture} 件，其余 {picked.length - withTexture} 件还是色块。
         {ids.length > picked.length && `（另有 ${ids.length - picked.length} 件是墙/门洞，不参与套图）`}</div>
+      {edit && (
+        <div className="btns">
+          <button className="small" onClick={() => copyObjectsToClipboard(mapId, ids)}>复制整组（⌘C）</button>
+        </div>
+      )}
       {!edit && <div className="hint">只有编辑模式能批量套图。</div>}
       {edit && <>
+        <div className="hint">对齐按整组外框算；对齐边缘会清掉 1/3 格吸附。整组移动要按住组里任一件拖。</div>
+        <div className="btns">
+          <button className="small" onClick={() => { const n = alignObjects(mapId, ids, 'left'); if (n) toast(`左对齐 ${n} 件`); }}>左对齐</button>
+          <button className="small" onClick={() => { const n = alignObjects(mapId, ids, 'right'); if (n) toast(`右对齐 ${n} 件`); }}>右对齐</button>
+          <button className="small" onClick={() => { const n = alignObjects(mapId, ids, 'top'); if (n) toast(`顶对齐 ${n} 件`); }}>顶对齐</button>
+          <button className="small" onClick={() => { const n = alignObjects(mapId, ids, 'bottom'); if (n) toast(`底对齐 ${n} 件`); }}>底对齐</button>
+          <button className="small" onClick={() => { const n = alignObjects(mapId, ids, 'hcenter'); if (n) toast(`水平居中 ${n} 件`); }}>水平居中</button>
+          <button className="small" onClick={() => { const n = alignObjects(mapId, ids, 'vcenter'); if (n) toast(`垂直居中 ${n} 件`); }}>垂直居中</button>
+          <button className="small" onClick={() => { const n = alignObjects(mapId, ids, 'hdistribute'); if (n) toast(`水平等距 ${n} 件`); else toast('至少选三件才能等距'); }}>水平等距</button>
+          <button className="small" onClick={() => { const n = alignObjects(mapId, ids, 'vdistribute'); if (n) toast(`垂直等距 ${n} 件`); else toast('至少选三件才能等距'); }}>垂直等距</button>
+        </div>
+        <Row label="统一高度 (m)"><Num value={bulkHeight} step={0.1} min={0} onChange={setBulkHeight} />
+          <button className="small" onClick={() => { const n = setObjectsHeight(mapId, ids, bulkHeight); toast(n ? `统一高度 ${n} 件` : '没有可改高度的普通物件'); }}>应用</button></Row>
+        <Row label="统一颜色"><input type="color" value={bulkColor} onChange={(e) => setBulkColor(e.target.value)} />
+          <button className="small" onClick={() => { const n = setObjectsColor(mapId, ids, bulkColor); toast(n ? `统一颜色 ${n} 件` : '没有可改颜色的物件'); }}>应用</button></Row>
         <Row label="套顶图"><select value="" onChange={(e) => { const id = e.target.value; if (id) apply({ topMediaId: id }); }}>
           <option value="">选一张图套到全部…</option>
           <MediaOptions images={images} slot="top" />
@@ -554,6 +583,7 @@ export function ObjectInspector({ world, mapId, o, ui }: { world: World; mapId: 
             <button className="small" title="把尺寸、外观和常用属性存成「成型的物件」，以后从左边拖出来"
               onClick={() => { if (savePrefabFromObject(mapId, o.id)) toast('已存进物件库'); }}>存进物件库</button>
           )}
+          {!architecture && <button className="small" title="复制这件；切到目标地图点一格后 ⌘V 粘贴" onClick={() => copyObjectsToClipboard(mapId, [o.id])}>复制</button>}
           <button className="danger small" onClick={() => deleteMapObject(mapId, o.id)}>删除</button>
         </span>
       )}>

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { canEditMap, getUI, setUI, toast, useUI, useWorld } from '../core/store';
+import { canEditMap, getUI, selectedObjectIds, setUI, toast, useUI, useWorld } from '../core/store';
 import {
   copyGlobalPrefabToProject, copyPrefabToGlobal, deletePrefab, exportGlobalLibrary, importGlobalLibrary, refreshGlobalFromObject, refreshPrefabFromObject,
-  renamePrefab, saveObjectToGlobal, savePrefabFromObject, setMediaCategory, setPrefabCategory,
+  renamePrefab, saveObjectToGlobal, savePrefabFromObject, setMediaCategory, setPrefabCategory, deleteCombo, saveComboFromSelection, type ComboRotation,
 } from '../runtime/actions';
 import { applyGlobalAssignments, removeGlobalPrefab, setGlobalMediaCategory, updateGlobalPrefab, usePrefabCatalog } from '../runtime/prefabLib';
 import {
@@ -58,6 +58,8 @@ export function PrefabPanel() {
   const edit = canEditMap(ui);
   const [scope, setScope] = useState<'project' | 'global'>('project');
   const [tab, setTab] = useState<'object' | 'media'>('object');
+  const [comboRot, setComboRot] = useState<ComboRotation>(0);
+  const [comboMirror, setComboMirror] = useState(false);
   const [q, setQ] = useState('');
   const [cat, setCat] = useState('');
   const [editing, setEditing] = useState<string | null>(null);
@@ -132,6 +134,8 @@ export function PrefabPanel() {
 
   const armedId = scope === 'project' ? (ui.pendingPrefab ?? null) : (ui.pendingGlobalPrefab ?? null);
   const armed = prefabs.find((p) => p.id === armedId);
+  const combos = w.combos ?? [];
+  const armedCombo = combos.find((c) => c.id === ui.pendingCombo?.id);
   const selected = ui.selection?.type === 'object' ? ui.selection : null;
   const editingPrefab = prefabs.find((p) => p.id === editing) ?? null;
   const mediaEditing = images.find((m) => m.id === mediaSel) ?? null;
@@ -540,11 +544,11 @@ export function PrefabPanel() {
     }>
       <div className="pf-scope">
         <button className={`pf-scope-btn ${scope === 'project' ? 'on' : ''}`}
-          onClick={() => { setScope('project'); setCat(''); setEditing(null); setUI({ pendingPrefab: null, pendingGlobalPrefab: null }); }}>
+          onClick={() => { setScope('project'); setCat(''); setEditing(null); setUI({ pendingPrefab: null, pendingGlobalPrefab: null, pendingCombo: null }); }}>
           本工程 <span className="pf-count">{w.prefabs?.length ?? 0}</span>
         </button>
         <button className={`pf-scope-btn ${scope === 'global' ? 'on' : ''}`}
-          onClick={() => { setScope('global'); setCat(''); setEditing(null); setUI({ pendingPrefab: null, pendingGlobalPrefab: null }); }}>
+          onClick={() => { setScope('global'); setCat(''); setEditing(null); setUI({ pendingPrefab: null, pendingGlobalPrefab: null, pendingCombo: null }); }}>
           全局库 <span className="pf-count">{global.prefabs.length}</span>
         </button>
       </div>
@@ -565,6 +569,51 @@ export function PrefabPanel() {
         <button className={tab === 'object' ? 'on' : ''} onClick={() => { setTab('object'); setMediaSel(null); }}>物件</button>
         <button className={tab === 'media' ? 'on' : ''} onClick={() => { setTab('media'); setEditing(null); }}>贴图</button>
       </div>
+
+      {scope === 'project' && edit && tab === 'object' && (
+        <div className="pf-combos">
+          <div className="pf-combo-title">组合模板 <span className="pf-count">{combos.length}</span></div>
+          <div className="pf-combo-tools">
+            <button className="small" disabled={!selected}
+              title={selected ? '把当前选中的墙、门、家具、触发区按相对位置存成一套' : '先在地图上选中一组'}
+              onClick={() => {
+                if (!selected) return;
+                const cid = saveComboFromSelection(selected.mapId, selectedObjectIds(selected));
+                if (cid) setUI({ pendingCombo: { id: cid, rotate: comboRot, mirror: comboMirror }, pendingPrefab: null, pendingGlobalPrefab: null, tool: 'select' });
+              }}>＋ 存当前选中为一组</button>
+            <label>旋转 <select value={comboRot} onChange={(e) => {
+              const r = Number(e.target.value) as ComboRotation;
+              setComboRot(r);
+              if (ui.pendingCombo) setUI({ pendingCombo: { ...ui.pendingCombo, rotate: r } });
+            }}>
+              <option value={0}>0°</option><option value={90}>顺时针 90°</option><option value={180}>180°</option><option value={270}>顺时针 270°</option>
+            </select></label>
+            <label className="check"><input type="checkbox" checked={comboMirror} onChange={(e) => {
+              setComboMirror(e.target.checked);
+              if (ui.pendingCombo) setUI({ pendingCombo: { ...ui.pendingCombo, mirror: e.target.checked } });
+            }} /> 镜像</label>
+          </div>
+          {combos.length ? (
+            <div className="pf-grid">
+              {combos.map((c) => (
+                <div key={c.id} className={`pf-tile ${armedCombo?.id === c.id ? 'on' : ''}`}>
+                  <button className="pf-main" title={`点一下再点地图放下「${c.name}」${c.w}×${c.h}（${c.objects.length} 件）`}
+                    onClick={() => {
+                      const next = armedCombo?.id === c.id ? null : { id: c.id, rotate: comboRot, mirror: comboMirror };
+                      setUI({ pendingCombo: next, pendingPrefab: null, pendingGlobalPrefab: null, tool: 'select' });
+                    }}>
+                    <span className="pf-thumb pf-thumb-empty">▦</span>
+                    <span className="pf-name">{c.name}</span>
+                    <span className="pf-meta">{c.w}×{c.h} · {c.objects.length} 件</span>
+                  </button>
+                  <button className="pf-edit-btn" title="删除这个组合模板（地图上已经放的实例不动）"
+                    onClick={() => { if (deleteCombo(c.id)) toast('已删除组合模板'); }}>×</button>
+                </div>
+              ))}
+            </div>
+          ) : <div className="hint">还没有组合模板。框选墙、门、家具、触发区，点上面「存当前选中为一组」。</div>}
+        </div>
+      )}
 
       <div className="pf-head">
         <input className="pf-search" value={q} placeholder="搜名字 / 分类" onChange={(e) => setQ(e.target.value)} />
@@ -588,6 +637,7 @@ export function PrefabPanel() {
       </div>
 
       {armed && <div className="pf-armed">正在放置「{armed.name}」{armed.w}×{armed.h}：点地图放一件，Esc 退出。</div>}
+      {armedCombo && <div className="pf-armed">正在放置组合「{armedCombo.name}」{armedCombo.w}×{armedCombo.h}{ui.pendingCombo?.rotate ? ` · 旋转 ${ui.pendingCombo.rotate}°` : ''}{ui.pendingCombo?.mirror ? ' · 镜像' : ''}：点地图放整套，Esc 退出。</div>}
 
       {tab === 'object' ? (
         <>
@@ -597,8 +647,8 @@ export function PrefabPanel() {
                 onPick={() => {
                   setEditing(null);
                   const next = armedId === p.id ? null : p.id;
-                  if (scope === 'project') setUI({ pendingPrefab: next, pendingGlobalPrefab: null, tool: 'select' });
-                  else setUI({ pendingGlobalPrefab: next, pendingPrefab: null, tool: 'select' });
+                  if (scope === 'project') setUI({ pendingPrefab: next, pendingGlobalPrefab: null, pendingCombo: null, tool: 'select' });
+                  else setUI({ pendingGlobalPrefab: next, pendingPrefab: null, pendingCombo: null, tool: 'select' });
                 }}
                 onEdit={() => beginEdit(p)} />
             ))}

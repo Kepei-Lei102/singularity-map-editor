@@ -208,6 +208,18 @@ export interface MapObject {
   media: MediaAttach[];
 }
 
+/** 一个「组合模板」：墙、门、家具、触发区按相对位置打包，放下时可旋转/镜像。
+ *  物件和贴图组都是模板里的数据，不引用原地图的 id。 */
+export interface ComboTemplate {
+  id: Id;
+  name: string;
+  w: number;
+  h: number;
+  objects: MapObject[];
+  groups?: CellGroup[];
+  createdAt?: number;
+}
+
 /** 一个「成型的物件」：尺寸、外观、常用属性打包好，放下时复制一份（不是引用）。 */
 export interface ObjectPrefab {
   id: Id;
@@ -959,6 +971,8 @@ export interface World {
   media: MediaMeta[];
   /** 「成型的物件」库：摆好一件存成元件，以后从左边拖出来。跟着工程走，导出 zip 一起带走。 */
   prefabs?: ObjectPrefab[];
+  /** 「房间组合模板」：墙+门+家具+触发区一套放下，可旋转/镜像。跟着工程走。 */
+  combos?: ComboTemplate[];
   session: number;
   playerMapId: Id | null;
   visionMode: 'shared' | 'individual' | 'grouped';

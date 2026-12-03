@@ -255,7 +255,7 @@ function commitWorld(next: World, opts: { coalesce?: string; history?: boolean }
 /**
  * 修改世界。coalesce：同一个 key 在 1 秒内的连续修改合并成一步撤销（用于打字）。
  */
-export function update(fn: (d: Draft<World>) => void, opts: { coalesce?: string; history?: boolean } = {}) {
+export function update(fn: (d: Draft<World>) => void, opts: { coalesce?: string; history?: boolean; skipArchitectureTransition?: boolean } = {}) {
   // NPC 血条每次改世界都归一：会话里直接 update 出来的 hpMax 0/负数、倒地缺 hp 不留在存档里。
   // 必须在同一个 produce 里做：produce 返回的对象是冻结的，出去再改会静默失败。
   let next = produce(world, (d) => { fn(d); normalizeNpcHp(d as unknown as World); });
@@ -268,7 +268,7 @@ export function update(fn: (d: Draft<World>) => void, opts: { coalesce?: string;
     if (next === world) return;
   }
   // Component edits (material/physical/openStates/state lists) obey the same close policy.
-  for (const m of next.maps) {
+  if (!opts.skipArchitectureTransition) for (const m of next.maps) {
     const before = world.maps.find(p => p.id === m.id);
     if (!before || before.objects === m.objects) continue;
     const error = architectureTransitionError(before, m);
@@ -475,6 +475,8 @@ export interface UIState {
   pendingPrefab?: string | null;
   /** 全局库里点中的元件（和 pendingPrefab 二选一）。 */
   pendingGlobalPrefab?: string | null;
+  /** 组合模板：点地图放下整套；rotate 是顺时针，mirror 先左右翻。 */
+  pendingCombo?: { id: string; rotate: 0 | 90 | 180 | 270; mirror: boolean } | null;
   pick: { mapId: string; x: number; y: number } | null; // 最近一次点的格子（一格多物时列出来）
   unlock: boolean; // 备团/带团时临时解锁上一级的编辑（兜底保险）
   diskTarget: string | null; // 用命令行带文件启动时，⌘S 存回的路径

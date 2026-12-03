@@ -1,12 +1,12 @@
 import { effectiveLayer } from '../scene/vision';
 import { objectEnabled } from '../core/objectData.js';
 import { architectureWalls, architectureDoors, isArchitectureObject, characterPathClear, furnitureSweepBlocked, isSubdivided, tokenPosition, objectRect, anchorFromPoint } from '../scene/architecture';
-import { addArchitectureDoor, addArchitectureWall, eraseArchitecture, moveMapToken, paintFog, paintMaterialCells, paintMaterialSubcells, paintCellGroup, paintTerrainCells, paintTerrainSubcells, toggleArchitectureDoor, nudgeHeight, stampPrefab, stampGlobalPrefab } from '../runtime/actions';
+import { addArchitectureDoor, addArchitectureWall, clampObjectGroupDelta, eraseArchitecture, moveMapToken, objectsInRect, paintFog, paintMaterialCells, paintMaterialSubcells, paintCellGroup, paintTerrainCells, paintTerrainSubcells, stampCombo, toggleArchitectureDoor, nudgeHeight, stampPrefab, stampGlobalPrefab } from '../runtime/actions';
 import { getPrefabCatalog } from '../runtime/prefabLib';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { GameMap, World } from '../core/types';
 import { CS, cellLine, uid } from '../core/util';
-import { beginBatch, canEditMap, endBatch, getUI, getWorld, setUI, toast, update, useUI, type Selection, type View } from '../core/store';
+import { beginBatch, canEditMap, endBatch, getUI, getWorld, selectedObjectIds, setUI, toast, update, useUI, type Selection, type View } from '../core/store';
 import { checkEnterTriggers, clearPendingFocus, findMap, itemsAt, jumpTo, moveSlidingObject, pendingFocus, sameSel } from '../runtime/actions';
 import { checkSlidingMove, slidingPuzzleForObject } from '../scene/sliding';
 import { newObject } from '../core/defaults';
@@ -25,6 +25,10 @@ type Drag =
   | { k: 'heightRect'; x0: number; y0: number; x1: number; y1: number }
   | { k: 'rect'; x0: number; y0: number; x1: number; y1: number; ax: number; ay: number; fine?: boolean; fx0?: number; fy0?: number; fx1?: number; fy1?: number }
   | { k: 'obj'; id: string; ox: number; oy: number; moved: boolean; next: Selection }
+  /** 框选：从空白处拖出一个矩形，松手选中相交的物件。 */
+  | { k: 'marquee'; x0: number; y0: number; x1: number; y1: number; sx: number; sy: number; moved: boolean; add: boolean }
+  /** 整组移动：按住已多选中的任一物件拖动，整组保持相对位置。 */
+  | { k: 'objGroup'; ids: string[]; anchorId: string; ox: number; oy: number; starts: { id: string; x: number; y: number }[]; moved: boolean }
   | { k: 'tok'; id: string; fx: number; fy: number; moved: boolean; next: Selection }
   | { k: 'click'; next: Selection };
 
@@ -67,6 +71,7 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
   const ui = useUI();
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [preview, setPreview] = useState<Rect | null>(null);
+  const [marquee, setMarquee] = useState<Rect | null>(null);
   const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
   const drag = useRef<Drag | null>(null);
   const space = useRef(false);
@@ -242,7 +247,7 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
   const onDown = (e: React.PointerEvent) => {
     // 上一笔还没收尾就又按下了（拖动中按右键、多指、触控笔第二次按下）：
     // 先把那一笔收掉，不然 beginBatch 会被吃掉、撤销从此静默失效。
-    if (drag.current) { drag.current = null; endBatch(); setPreview(null); }
+    if (drag.current) { drag.current = null; endBatch(); setPreview(null); setMarquee(null); }
     try { canvas.current!.setPointerCapture(e.pointerId); } catch { /* 合成事件没有真实指针 */ }
     const { sx, sy, cx, cy } = toCell(e);
     const v = viewRef.current;
@@ -251,6 +256,14 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
 
     const s = getUI();
     if (s.trial?.markMode && onCellClick) { onCellClick(cx, cy); return; }
+    // 组合模板：点一下就放整套（墙、门、家具、触发区），按面板里的旋转/镜像。
+    const armedCombo = s.pendingCombo;
+    if (mode !== 'player' && armedCombo && canEditMap(s)) {
+      const { gx, gy } = toCell(e);
+      const r = stampCombo(map.id, armedCombo.id, Math.floor(gx), Math.floor(gy), armedCombo.rotate, armedCombo.mirror);
+      if ('error' in r) toast(r.error);
+      return;
+    }
     // 物件库里点中的元件：点一下就放一件，放完还留在手上（连着摆一排）。Esc 退出。
     const armedProject = s.pendingPrefab;
     const armedGlobal = s.pendingGlobalPrefab;
@@ -339,6 +352,14 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
       }
       setUI({ pick: inMap ? { mapId: m.id, x: cx, y: cy } : null });
       if (!items.length) {
+        // 空白处左键拖：框选（Shift/⌘ 追加）。平移仍可用空格拖动、中键或 P 工具。
+        if (inMap) {
+          if (!e.shiftKey && !e.metaKey && !e.ctrlKey) {
+            setUI({ selection: { type: 'cell', mapId: m.id, x: cx, y: cy } });
+          }
+          drag.current = { k: 'marquee', x0: cx, y0: cy, x1: cx, y1: cy, sx, sy, moved: false, add: e.shiftKey || e.metaKey || e.ctrlKey };
+          return;
+        }
         setUI({ selection: inMap ? { type: 'cell', mapId: m.id, x: cx, y: cy } : null });
         return startPan();
       }
@@ -362,6 +383,28 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
         if (!arr.length) { setUI({ selection: null, tab: 'inspect' }); return; }
         const primary = arr.includes(curObj.id) ? curObj.id : arr[0];
         setUI({ selection: { type: 'object', mapId: m.id, id: primary, ids: arr }, tab: 'inspect' });
+        return;
+      }
+      // 已多选时按住其中任一件拖动 = 整组移动；单件仍走下面的精细/滑块逻辑。
+      const selected = curObj && curObj.mapId === m.id ? selectedObjectIds(curObj) : [];
+      const clickedObj = target.sel.type === 'object' ? target.sel : null;
+      const groupIds = clickedObj && clickedId && selected.includes(clickedId)
+        ? selected.filter((id) => {
+            const o = m.objects.find((x) => x.id === id);
+            return o && !isArchitectureObject(o);
+          })
+        : [];
+      if (groupIds.length > 1 && clickedObj && clickedId && groupIds.includes(clickedId) && canEditMap(s)
+        && !groupIds.some((id) => slidingPuzzleForObject(m, id))) {
+        const objs = m.objects.filter((o) => groupIds.includes(o.id));
+        beginBatch();
+        drag.current = {
+          k: 'objGroup', ids: objs.map((o) => o.id), anchorId: clickedId,
+          ox: cx - (m.objects.find((o) => o.id === clickedId)?.x ?? cx),
+          oy: cy - (m.objects.find((o) => o.id === clickedId)?.y ?? cy),
+          starts: objs.map((o) => ({ id: o.id, x: o.x, y: o.y })), moved: false,
+        };
+        setUI({ selection: curObj ?? target.sel, tab: 'inspect' });
         return;
       }
       setUI({ selection: target.sel, tab: 'inspect' });
@@ -453,6 +496,13 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
     if (!m) return gone();
     const clampX = (x: number, w = 1) => Math.max(0, Math.min(m.width - w, x));
     const clampY = (y: number, h = 1) => Math.max(0, Math.min(m.height - h, y));
+    if (dr.k === 'marquee') {
+      dr.x1 = clampX(cx); dr.y1 = clampY(cy);
+      if (!dr.moved && Math.hypot(sx - dr.sx, sy - dr.sy) >= 4) dr.moved = true;
+      setMarquee(dr.moved ? { x: Math.min(dr.x0, dr.x1), y: Math.min(dr.y0, dr.y1),
+        w: Math.abs(dr.x1 - dr.x0) + 1, h: Math.abs(dr.y1 - dr.y0) + 1 } : null);
+      return;
+    }
     if (dr.k === 'wall') {
       const { gx, gy } = toCell(e); let bx = Math.round(gx * 3), by = Math.round(gy * 3);
       if (Math.abs(bx - dr.ax) >= Math.abs(by - dr.ay)) by = dr.ay; else bx = dr.ax;
@@ -500,6 +550,27 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
       }
       dr.x1 = clampX(cx); dr.y1 = clampY(cy);
       setPreview({ x: Math.min(dr.x0, dr.x1), y: Math.min(dr.y0, dr.y1), w: Math.abs(dr.x1 - dr.x0) + 1, h: Math.abs(dr.y1 - dr.y0) + 1 });
+    } else if (dr.k === 'objGroup') {
+      const { gx, gy } = toCell(e);
+      const anchor = dr.starts.find((x) => x.id === dr.anchorId);
+      if (!anchor) return gone();
+      const targetX = Math.floor(gx - dr.ox), targetY = Math.floor(gy - dr.oy);
+      const d = clampObjectGroupDelta(m, dr.ids, targetX - anchor.x, targetY - anchor.y);
+      if (!d.dx && !d.dy) return;
+      const blocked = dr.starts.some((st) => {
+        const o = m.objects.find((x) => x.id === st.id);
+        return o && o.kind !== 'zone' && furnitureSweepBlocked(m, o, st.x + d.dx, st.y + d.dy);
+      });
+      if (blocked) return;
+      update((world) => {
+        const mm = findMap(world, map.id);
+        if (!mm) return;
+        for (const st of dr.starts) {
+          const od = mm.objects.find((x) => x.id === st.id);
+          if (od) { od.x = st.x + d.dx; od.y = st.y + d.dy; }
+        }
+      });
+      dr.moved = true;
     } else if (dr.k === 'obj') {
       const o = m.objects.find((x) => x.id === dr.id);
       if (!o || !objectEnabled(m, o)) return gone();
@@ -545,6 +616,31 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
     if (dr.k === 'pan' && mode === 'player' && onCellClick) {
       const { sx, sy, cx, cy } = toCell(e);
       if (Math.hypot(sx - dr.sx, sy - dr.sy) < 4) onCellClick(cx, cy);
+    }
+    if (dr.k === 'marquee') {
+      setMarquee(null);
+      if (dr.moved) {
+        const m = findMap(getWorld(), map.id);
+        if (m) {
+          const rect = { x: Math.min(dr.x0, dr.x1), y: Math.min(dr.y0, dr.y1),
+            w: Math.abs(dr.x1 - dr.x0) + 1, h: Math.abs(dr.y1 - dr.y0) + 1 };
+          const hits = objectsInRect(m, rect);
+          const base = dr.add ? selectedObjectIds(getUI().selection) : [];
+          const all = [...new Set([...base, ...hits])];
+          if (all.length) {
+            const primary = base[0] ?? all[0];
+            setUI({ selection: { type: 'object', mapId: m.id, id: primary, ids: all }, tab: 'inspect' });
+          } else if (!base.length) {
+            setUI({ selection: { type: 'cell', mapId: m.id, x: dr.x0, y: dr.y0 } });
+          }
+        }
+      }
+      return;
+    }
+    if (dr.k === 'objGroup') {
+      endBatch();
+      if (dr.moved) toast(`移动 ${dr.ids.length} 件`);
+      return;
     }
     if (dr.k === 'obj' && dr.moved) {
       const m = findMap(getWorld(), map.id);
@@ -613,7 +709,7 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
     <div ref={wrap} className="canvas-wrap">
       <canvas
         ref={canvas}
-        style={{ width: size.w, height: size.h, cursor: mode !== 'player' && canEditMap(ui) && (ui.pendingPrefab || ui.pendingGlobalPrefab) ? 'copy' : cursor }}
+        style={{ width: size.w, height: size.h, cursor: mode !== 'player' && canEditMap(ui) && (ui.pendingPrefab || ui.pendingGlobalPrefab || ui.pendingCombo) ? 'copy' : cursor }}
         onPointerDown={onDown}
         onDragOver={(e) => {
           if (mode !== 'player' && canEditMap(getUI()) && (e.dataTransfer.types.includes('application/x-ts-prefab') || e.dataTransfer.types.includes('application/x-ts-prefab-global'))) {
@@ -640,11 +736,19 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
         }}
         onPointerMove={onMove}
         onPointerUp={onUp}
-        onPointerCancel={() => { drag.current = null; endBatch(); setPreview(null); }}
-        onLostPointerCapture={() => { if (drag.current) { drag.current = null; endBatch(); setPreview(null); } }}
+        onPointerCancel={() => { drag.current = null; endBatch(); setPreview(null); setMarquee(null); }}
+        onLostPointerCapture={() => { if (drag.current) { drag.current = null; endBatch(); setPreview(null); setMarquee(null); } }}
         onPointerLeave={() => setHover(null)}
         onContextMenu={(e) => e.preventDefault()}
       />
+      {marquee && (
+        <div className="map-marquee" style={{
+          left: view.panX + marquee.x * CS * view.zoom,
+          top: view.panY + marquee.y * CS * view.zoom,
+          width: marquee.w * CS * view.zoom,
+          height: marquee.h * CS * view.zoom,
+        }} />
+      )}
       {followToken && (
         <button className="recenter-btn" title="把镜头移回当前操控的角色（移动时镜头不会自动回正）" onClick={() => centerOnToken(followToken)}>
           ⌖ 回到棋子

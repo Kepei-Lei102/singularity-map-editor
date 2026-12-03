@@ -986,6 +986,29 @@ export function checkWorld(w, migrated = false) {
     });
     unique(w.prefabs, 'prefabs');
   }
+  // 组合模板：可选；有就查包围盒、物件 id 和基本字段。旧工程没有这一项。
+  if (w.combos !== undefined) {
+    arr(w.combos, 'combos').forEach((t, i) => {
+      const at = `combos[${i}]`;
+      obj(t, at); id(t.id, `${at}.id`); str(t.name, `${at}.name`);
+      int(t.w, `${at}.w`, 1, MAX_SIDE); int(t.h, `${at}.h`, 1, MAX_SIDE);
+      arr(t.objects, `${at}.objects`).forEach((o, j) => {
+        const oa = `${at}.objects[${j}]`;
+        obj(o, oa); id(o.id, `${oa}.id`); str(o.name, `${oa}.name`);
+        oneOf(o.kind, ['object', 'zone'], `${oa}.kind`);
+        num(o.x, `${oa}.x`); num(o.y, `${oa}.y`); int(o.w, `${oa}.w`, 1, MAX_SIDE); int(o.h, `${oa}.h`, 1, MAX_SIDE);
+        num(o.height, `${oa}.height`, 0, 1000);
+      });
+      if (t.groups !== undefined) arr(t.groups, `${at}.groups`).forEach((g, j) => {
+        const ga = `${at}.groups[${j}]`;
+        obj(g, ga); id(g.id, `${ga}.id`); str(g.name, `${ga}.name`);
+        arr(g.cells, `${ga}.cells`).forEach((v, k) => int(v, `${ga}.cells[${k}]`, 0));
+        if (g.objectId !== undefined) id(g.objectId, `${ga}.objectId`);
+      });
+      optNum(t.createdAt, `${at}.createdAt`, 0);
+    });
+    unique(w.combos, 'combos');
+  }
   const mediaIds = new Set(w.media.map((m) => m.id));
   for (const m of w.maps) for (const g of m.groups ?? []) {
     if (g.texture && !mediaIds.has(g.texture.mediaId)) fail(`地图「${m.name}」的贴图组「${g.name}」`, `找不到媒体 ${g.texture.mediaId}`);

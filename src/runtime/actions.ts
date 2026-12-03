@@ -1,6 +1,6 @@
 import { identityCheck } from '../scene/identity';
 import { objectEnabled } from '../core/objectData.js';
-import { architectureGeometry, architectureWalls, architectureObjectBounds, isArchitectureObject, openingIsOpen, objectStateError, architectureTransitionError, normalizeArchitectureBounds, clipArchitecture, characterPathClear, setTokenPosition, tokenPosition } from '../scene/architecture';
+import { architectureGeometry, architectureWalls, architectureObjectBounds, isArchitectureObject, openingIsOpen, objectStateError, architectureTransitionError, normalizeArchitectureBounds, clipArchitecture, characterPathClear, furnitureSweepBlocked, setTokenPosition, tokenPosition } from '../scene/architecture';
 import { checkArchitecture } from '../core/schema.js';
 import type { Draft } from 'immer';
 // JSZip 只在导出/导入时用；按需 load，玩家端不需要把 zip 打进主包。
@@ -15,7 +15,7 @@ import { materialAtCell } from '../scene/material';
 import { objectRect } from '../scene/architecture';
 import { slotProblem } from './mediaSlot';
 import { applyKnowledge, type KnowledgeEffect } from '../rules/interaction';
-import type { CellGroup, Flow, GameMap, LogEntry, MapObject, MediaAttach, MediaMeta, ObjectPrefab, Room, RoomObjectSnapshot, TextureFit, Tier, Token, World } from '../core/types';
+import type { CellGroup, ComboTemplate, Flow, GameMap, LogEntry, MapObject, MediaAttach, MediaMeta, ObjectPrefab, Room, RoomObjectSnapshot, TextureFit, Tier, Token, World } from '../core/types';
 import { newObject } from '../core/defaults';
 import { NODE_H, NODE_W } from '../rules/flow';
 export { NODE_H, NODE_W, reachable } from '../rules/flow';
@@ -193,13 +193,446 @@ export function resetRoom(mapId: string, roomId: string) {
   });
 }
 
-export function deleteMapObject(mapId: string, objectId: string) {
-  const map = findMap(getWorld(), mapId);
-  if (map?.slidingPuzzles?.some((p) => p.objectIds.includes(objectId) || p.gateId === objectId || map.objects.some(o => o.id === p.gateId && o.opening?.wallId === objectId))) return toast('这是滑块棋盘的块或关联门，请先在工程数据里解除棋盘关联');
+/**
+ * 框选整片物件：只挑能成组搬的非建筑物件（墙、门由建筑工具管）。
+ * 按高度从高到低给主选，和点选时「先拿高的」一致。
+ */
+export function objectsInRect(m: GameMap, rect: { x: number; y: number; w: number; h: number }): string[] {
+  const r = { x0: rect.x, y0: rect.y, x1: rect.x + rect.w, y1: rect.y + rect.h };
+  const hits = m.objects.filter((o) => objectEnabled(m, o) && !isArchitectureObject(o) && (() => {
+    const q = objectRect(o);
+    return q.x < r.x1 && q.x + o.w > r.x0 && q.y < r.y1 && q.y + o.h > r.y0;
+  })());
+  hits.sort((a, b) => (b.height ?? 0) - (a.height ?? 0) || a.y - b.y || a.x - b.x || a.id.localeCompare(b.id));
+  return [...new Set(hits.map((o) => o.id))];
+}
+
+/** 整组拖动别把任何一件推出地图：把位移夹到交集范围里。 */
+export function clampObjectGroupDelta(m: GameMap, ids: readonly string[], dx: number, dy: number): { dx: number; dy: number } {
+  const set = new Set(ids);
+  const objs = m.objects.filter((o) => set.has(o.id) && !isArchitectureObject(o));
+  if (!objs.length) return { dx: 0, dy: 0 };
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const o of objs) {
+    const q = objectRect(o);
+    minX = Math.min(minX, q.x); minY = Math.min(minY, q.y);
+    maxX = Math.max(maxX, q.x + o.w); maxY = Math.max(maxY, q.y + o.h);
+  }
+  const loX = -minX, hiX = m.width - maxX;
+  const loY = -minY, hiY = m.height - maxY;
+  return {
+    dx: Math.round(Math.max(loX, Math.min(hiX, dx))),
+    dy: Math.round(Math.max(loY, Math.min(hiY, dy))),
+  };
+}
+
+/** 跨地图/楼层复制的一组物件：只存作者数据，不带揭示/播放/派生状态。 */
+interface CopiedObject {
+  data: MapObject;
+  groups: CellGroup[];
+}
+interface ObjectClipboard {
+  items: CopiedObject[];
+  minX: number;
+  minY: number;
+  sourceMapId: string;
+  sourceName: string;
+  sourceWidth: number;
+}
+let objectClipboard: ObjectClipboard | null = null;
+
+function cloneAuthoredObject(o: MapObject): MapObject {
+  const copy = typeof structuredClone === 'function' ? structuredClone(o) : JSON.parse(JSON.stringify(o)) as MapObject;
+  copy.id = uid();
+  copy.stateRev = 0;
+  delete copy.ghost;
+  delete copy.textured;
+  copy.secrets = (copy.secrets ?? []).map((s) => {
+    const next = { ...s };
+    delete next.revealed;
+    delete next.discoveries;
+    return next;
+  });
+  copy.media = (copy.media ?? []).map((m) => {
+    const next = { ...m };
+    delete next.fired;
+    return next;
+  });
+  return copy;
+}
+
+export type ObjectAlign = 'left' | 'right' | 'top' | 'bottom' | 'hcenter' | 'vcenter' | 'hdistribute' | 'vdistribute';
+
+/** 整组对齐/等距：一次 update、一步撤销。对齐边缘会清掉 1/3 格吸附，保证边真的齐。 */
+export function alignObjects(mapId: string, ids: readonly string[], mode: ObjectAlign): number {
+  const m = findMap(getWorld(), mapId);
+  if (!m) return 0;
+  const set = new Set(ids);
+  const objs = m.objects.filter((o) => set.has(o.id) && !isArchitectureObject(o));
+  if (objs.length < 2) return 0;
+  const move = (o: MapObject, x: number, y: number) => {
+    const nx = Math.max(0, Math.min(m.width - o.w, Math.round(x)));
+    const ny = Math.max(0, Math.min(m.height - o.h, Math.round(y)));
+    if (nx === o.x && ny === o.y) return false;
+    o.x = nx; o.y = ny; delete o.anchor;
+    return true;
+  };
+  let changed = 0;
+  update((d) => {
+    const mm = findMap(d, mapId);
+    if (!mm) return;
+    const list = mm.objects.filter((o) => set.has(o.id) && !isArchitectureObject(o));
+    const minX = Math.min(...list.map((o) => o.x));
+    const maxX = Math.max(...list.map((o) => o.x + o.w));
+    const minY = Math.min(...list.map((o) => o.y));
+    const maxY = Math.max(...list.map((o) => o.y + o.h));
+    if (mode === 'hdistribute' || mode === 'vdistribute') {
+      if (list.length < 3) return;
+      const sorted = [...list].sort((a, b) => mode === 'hdistribute' ? a.x - b.x : a.y - b.y);
+      if (mode === 'hdistribute') {
+        const total = maxX - minX;
+        const sumW = sorted.reduce((n, o) => n + o.w, 0);
+        const gap = (total - sumW) / (sorted.length - 1);
+        let cursor = minX + sorted[0].w + gap;
+        for (let i = 1; i < sorted.length - 1; i++) {
+          if (move(sorted[i], cursor, sorted[i].y)) changed++;
+          cursor += sorted[i].w + gap;
+        }
+      } else {
+        const total = maxY - minY;
+        const sumH = sorted.reduce((n, o) => n + o.h, 0);
+        const gap = (total - sumH) / (sorted.length - 1);
+        let cursor = minY + sorted[0].h + gap;
+        for (let i = 1; i < sorted.length - 1; i++) {
+          if (move(sorted[i], sorted[i].x, cursor)) changed++;
+          cursor += sorted[i].h + gap;
+        }
+      }
+      return;
+    }
+    for (const o of list) {
+      let nx = o.x, ny = o.y;
+      if (mode === 'left') nx = minX;
+      else if (mode === 'right') nx = maxX - o.w;
+      else if (mode === 'hcenter') nx = (minX + maxX) / 2 - o.w / 2;
+      else if (mode === 'top') ny = minY;
+      else if (mode === 'bottom') ny = maxY - o.h;
+      else if (mode === 'vcenter') ny = (minY + maxY) / 2 - o.h / 2;
+      if (move(o, nx, ny)) changed++;
+    }
+  });
+  return changed;
+}
+
+/** 批量改物理高度（米）。用途：一排柜子统一 2.4m，不用一件件点。 */
+export function setObjectsHeight(mapId: string, ids: readonly string[], height: number): number {
+  if (!Number.isFinite(height)) return 0;
+  const h = Math.min(1000, Math.max(0, height));
+  const set = new Set(ids);
+  let changed = 0;
   update((d) => {
     const m = findMap(d, mapId);
     if (!m) return;
-    const removed = new Set([objectId, ...m.objects.filter(o => o.opening?.wallId === objectId).map(o => o.id)]);
+    for (const o of m.objects) if (set.has(o.id) && o.kind === 'object' && !isArchitectureObject(o) && o.height !== h) {
+      o.height = h; changed++;
+    }
+  });
+  return changed;
+}
+
+/** 批量改颜色。只改非建筑件，墙门的材质颜色由建筑层自己管。 */
+export function setObjectsColor(mapId: string, ids: readonly string[], color: string): number {
+  const set = new Set(ids);
+  let changed = 0;
+  update((d) => {
+    const m = findMap(d, mapId);
+    if (!m) return;
+    for (const o of m.objects) if (set.has(o.id) && !isArchitectureObject(o) && o.color !== color) {
+      o.color = color; changed++;
+    }
+  });
+  return changed;
+}
+
+export type ComboRotation = 0 | 90 | 180 | 270;
+
+/** 删掉一个组合模板；不影响已经放到地图上的实例。 */
+export function deleteCombo(comboId: string): boolean {
+  const w = getWorld();
+  if (!w.combos?.some((c) => c.id === comboId)) return false;
+  update((d) => { d.combos = (d.combos ?? []).filter((c) => c.id !== comboId); });
+  setUI({ pendingCombo: null });
+  return true;
+}
+
+
+
+/** 把选中的墙、门、家具、触发区按相对位置存成组合模板。墙会自动带上挂在它上面的门，门也会自动带上父墙。 */
+export function saveComboFromSelection(mapId: string, objectIds: readonly string[], name?: string): string | null {
+  const m = findMap(getWorld(), mapId);
+  if (!m) return null;
+  const picked = new Set(objectIds);
+  // 门 ↔ 墙补齐，避免模板里出现没有墙的门或没有门的墙。
+  for (let pass = 0; pass < 3; pass++) {
+    for (const o of m.objects) {
+      if (!picked.has(o.id)) continue;
+      if (o.opening?.wallId) picked.add(o.opening.wallId);
+      if (o.geometry?.kind === 'wall') for (const d of m.objects) if (d.opening?.wallId === o.id) picked.add(d.id);
+    }
+  }
+  const objs = m.objects.filter((o) => picked.has(o.id));
+  if (!objs.length) return null;
+  const rects = objs.map((o) => architectureObjectBounds(m, o));
+  const minX = Math.floor(Math.min(...rects.map((r) => r.x)));
+  const minY = Math.floor(Math.min(...rects.map((r) => r.y)));
+  const maxX = Math.ceil(Math.max(...rects.map((r) => r.x + r.w)));
+  const maxY = Math.ceil(Math.max(...rects.map((r) => r.y + r.h)));
+  const w = Math.max(1, maxX - minX), h = Math.max(1, maxY - minY);
+  const ids = new Map<string, string>();
+  for (const o of objs) ids.set(o.id, uid());
+  const objects: MapObject[] = objs.map((o) => {
+    const copy = cloneAuthoredObject(o);
+    copy.id = ids.get(o.id)!;
+    if (!o.geometry && !o.opening) {
+      copy.x = o.x - minX; copy.y = o.y - minY;
+    } else {
+      const r = architectureObjectBounds(m, o);
+      copy.x = r.x - minX; copy.y = r.y - minY; copy.w = r.w; copy.h = r.h;
+    }
+    if (copy.geometry) {
+      copy.geometry.a.x -= minX * 3; copy.geometry.a.y -= minY * 3;
+      copy.geometry.b.x -= minX * 3; copy.geometry.b.y -= minY * 3;
+    }
+    if (copy.opening) copy.opening.wallId = ids.get(copy.opening.wallId) ?? copy.opening.wallId;
+    return copy;
+  });
+  const sw = m.width * 3;
+  const groups: CellGroup[] = [];
+  for (const g of m.groups ?? []) {
+    if (!g.objectId || !ids.has(g.objectId)) continue;
+    const cells = g.cells.flatMap((key) => {
+      const x = key % sw - minX * 3, y = Math.floor(key / sw) - minY * 3;
+      return x >= 0 && y >= 0 && x < w * 3 && y < h * 3 ? [y * w * 3 + x] : [];
+    });
+    if (!cells.length) continue;
+    const next: CellGroup = { ...g, id: uid(), objectId: ids.get(g.objectId)!, cells };
+    const bounds = groupBounds(w, cells, h);
+    if (bounds) next.bounds = bounds; else delete next.bounds;
+    groups.push(next);
+  }
+  const combo: ComboTemplate = {
+    id: uid(), name: (name?.trim() || `${objs[0].name}组合`), w, h, objects, groups: groups.length ? groups : undefined,
+    createdAt: Date.now(),
+  };
+  update((d) => { d.combos = [...(d.combos ?? []), combo]; });
+  toast(`已存成组合模板「${combo.name}」（${w}×${h}）`);
+  return combo.id;
+}
+
+/** 把组合模板放到目标地图。rotate 是顺时针；mirror 先左右翻，再旋转。 */
+export function stampCombo(mapId: string, comboId: string, x: number, y: number, rotate: ComboRotation = 0, mirror = false): string[] | { error: string } {
+  const w = getWorld(), dst = findMap(w, mapId);
+  const combo = w.combos?.find((c) => c.id === comboId);
+  if (!dst || !combo) return { error: '组合模板不见了' };
+  const W3 = combo.w * 3, H3 = combo.h * 3;
+  const outW = rotate % 180 ? combo.h : combo.w;
+  const outH = rotate % 180 ? combo.w : combo.h;
+  if (outW > dst.width || outH > dst.height) return { error: '这个组合比目标地图还大，放不下' };
+  const baseX = Math.max(0, Math.min(dst.width - outW, Math.floor(x)));
+  const baseY = Math.max(0, Math.min(dst.height - outH, Math.floor(y)));
+  const tp = (px: number, py: number) => {
+    let nx = mirror ? W3 - px : px;
+    if (rotate === 90) return { x: H3 - py, y: nx };
+    if (rotate === 180) return { x: W3 - nx, y: H3 - py };
+    if (rotate === 270) return { x: py, y: W3 - nx };
+    return { x: nx, y: py };
+  };
+  const tx = (px: number) => px + baseX * 3;
+  const ty = (py: number) => py + baseY * 3;
+  const ids = new Map<string, string>();
+  for (const o of combo.objects) ids.set(o.id, uid());
+  const created: MapObject[] = [];
+  const walls = new Map<string, MapObject>();
+  // 先放墙和普通件；门等墙放完再算实际位置。
+  for (const src of combo.objects) {
+    if (src.opening) continue;
+    const o = cloneAuthoredObject(src);
+    o.id = ids.get(src.id)!;
+    const sg = src.geometry;
+    if (sg) {
+      const a = tp(sg.a.x, sg.a.y), b = tp(sg.b.x, sg.b.y);
+      o.geometry!.a = { x: tx(a.x), y: ty(a.y) };
+      o.geometry!.b = { x: tx(b.x), y: ty(b.y) };
+      if (sg.kind === 'wall') walls.set(src.id, o);
+    } else {
+      const rx = src.x * 3 + (src.anchor?.x ?? 0), ry = src.y * 3 + (src.anchor?.y ?? 0);
+      const rw = src.w * 3, rh = src.h * 3;
+      const p1 = tp(rx, ry), p2 = tp(rx + rw, ry + rh);
+      const fx = Math.min(p1.x, p2.x) + baseX * 3, fy = Math.min(p1.y, p2.y) + baseY * 3;
+      const fw = Math.abs(p2.x - p1.x), fh = Math.abs(p2.y - p1.y);
+      o.x = Math.floor(fx / 3); o.y = Math.floor(fy / 3);
+      o.w = Math.max(1, Math.round(fw / 3)); o.h = Math.max(1, Math.round(fh / 3));
+      const ax = ((fx % 3) + 3) % 3, ay = ((fy % 3) + 3) % 3;
+      if (ax || ay) o.anchor = { x: ax, y: ay }; else delete o.anchor;
+    }
+    created.push(o);
+  }
+  // 门：父墙变换后，沿原方向保留 offset。
+  for (const src of combo.objects) {
+    if (!src.opening) continue;
+    const parent = walls.get(src.opening.wallId);
+    if (!parent?.geometry) continue;
+    const o = cloneAuthoredObject(src);
+    o.id = ids.get(src.id)!;
+    o.opening!.wallId = parent.id;
+    const a = parent.geometry.a, b = parent.geometry.b;
+    const dx = Math.sign(b.x - a.x), dy = Math.sign(b.y - a.y);
+    const da = { x: a.x + dx * src.opening.offset, y: a.y + dy * src.opening.offset };
+    const db = { x: da.x + dx * src.opening.width, y: da.y + dy * src.opening.width };
+    o.x = Math.floor(Math.min(da.x, db.x) / 3);
+    o.y = Math.floor(Math.min(da.y, db.y) / 3);
+    o.w = Math.max(1, Math.ceil(Math.max(da.x, db.x) / 3) - o.x);
+    o.h = Math.max(1, Math.ceil(Math.max(da.y, db.y) / 3) - o.y);
+    created.push(o);
+  }
+  // 物件贴图组：模板里用小格编码，按本次旋转/镜像重编到目标地图的小格。
+  const groups: CellGroup[] = [];
+  const tw = combo.w * 3;
+  for (const g of combo.groups ?? []) {
+    const objectId = g.objectId && ids.get(g.objectId);
+    if (!objectId) continue;
+    if (g.texture?.mediaId && !w.media.some((m) => m.id === g.texture!.mediaId)) continue;
+    const cells: number[] = [];
+    for (const key of g.cells) {
+      const p = tp(key % tw, Math.floor(key / tw));
+      const gx = p.x + baseX * 3, gy = p.y + baseY * 3;
+      if (gx >= 0 && gy >= 0 && gx < dst.width * 3 && gy < dst.height * 3) cells.push(gy * dst.width * 3 + gx);
+    }
+    if (!cells.length) continue;
+    const next: CellGroup = { ...g, id: uid(), objectId, cells };
+    delete next.sourceId; delete next.textureKey;
+    const bounds = groupBounds(dst.width, cells, dst.height);
+    if (bounds) next.bounds = bounds; else delete next.bounds;
+    groups.push(next);
+  }
+  // 墙/门的 x/y/w/h 是从几何派生的，旋转后要按新图重算。
+  const tmp = { ...dst, objects: [...dst.objects, ...created] };
+  for (const o of created) if (isArchitectureObject(o)) Object.assign(o, architectureObjectBounds(tmp, o));
+  try { checkArchitecture(tmp); }
+  catch (e) { return { error: (e as Error).message }; }
+  const inside = created.every((o) => o.x >= 0 && o.y >= 0 && o.x + o.w <= dst.width && o.y + o.h <= dst.height);
+  if (!inside) return { error: '模板里有件放到了地图外' };
+  // 组合是整套摆放：允许模板里的家具贴着新墙，不再走「新墙压到家具就拒绝」的关门守卫。
+  update((d) => {
+    const m = findMap(d, mapId);
+    if (!m) return;
+    m.objects.push(...created);
+    m.groups = [...(m.groups ?? []), ...groups];
+  }, { skipArchitectureTransition: true });
+  const newIds = created.map((o) => o.id);
+  const primary = created.find((o) => !isArchitectureObject(o)) ?? created[0];
+  if (newIds.length) setUI({ selection: { type: 'object', mapId, id: primary.id, ids: newIds }, tab: 'inspect' });
+  toast(`放下组合「${combo.name}」${rotate ? ` · 旋转 ${rotate}°` : ''}${mirror ? ' · 镜像' : ''}`);
+  return newIds;
+}
+
+/** 当前有没有可粘贴的物件；界面用它决定是否显示提示。 */
+export function hasObjectClipboard(): boolean {
+  return !!objectClipboard?.items.length;
+}
+
+/** 复制选中的物件（含物件贴图组）。只拿非建筑件，墙门不进来。 */
+export function copyObjectsToClipboard(mapId: string, objectIds: readonly string[]): number {
+  const w = getWorld(), m = findMap(w, mapId);
+  if (!m) return 0;
+  const ids = [...new Set(objectIds)];
+  const objs = m.objects.filter((o) => ids.includes(o.id) && !isArchitectureObject(o));
+  if (!objs.length) { toast('没有可复制的物件（墙和门洞不参与）'); return 0; }
+  const minX = Math.min(...objs.map((o) => o.x));
+  const minY = Math.min(...objs.map((o) => o.y));
+  const attached = (m.groups ?? []).filter((g) => g.objectId && objs.some((o) => o.id === g.objectId));
+  const items = objs.map((o) => ({
+    data: cloneAuthoredObject(o),
+    groups: attached.filter((g) => g.objectId === o.id).map((g) => ({
+      ...g, texture: g.texture ? { ...g.texture } : undefined, cells: [...g.cells],
+    })),
+  }));
+  objectClipboard = { items, minX, minY, sourceMapId: mapId, sourceName: m.name, sourceWidth: m.width };
+  setUI({ selection: { type: 'object', mapId, id: objs[0].id, ids: objs.map((o) => o.id) }, tab: 'inspect' });
+  toast(`已复制 ${objs.length} 件；切到目标地图点一格，⌘V / Ctrl+V 粘贴`);
+  return objs.length;
+}
+
+/** 把剪贴板里的整组放到目标地图的 (x,y) 作为左上角；返回新选的 id。 */
+export function pasteObjectsFromClipboard(mapId: string, x: number, y: number): string[] | { error: string } {
+  const cb = objectClipboard;
+  if (!cb?.items.length) return { error: '剪贴板里还没有物件' };
+  const w = getWorld(), dst = findMap(w, mapId);
+  if (!dst) return { error: '目标地图不见了' };
+  const minX = cb.minX, minY = cb.minY;
+  let dx = Math.floor(x - minX), dy = Math.floor(y - minY);
+  const maxX = Math.max(...cb.items.map((it) => it.data.x + it.data.w));
+  const maxY = Math.max(...cb.items.map((it) => it.data.y + it.data.h));
+  const minOriginX = cb.items.reduce((n, it) => Math.min(n, it.data.x), Infinity);
+  const minOriginY = cb.items.reduce((n, it) => Math.min(n, it.data.y), Infinity);
+  // 目标格靠边时整组往回收；整组比地图还大就拒绝，不硬塞。
+  if (maxX - minOriginX > dst.width || maxY - minOriginY > dst.height) return { error: '这一组比目标地图还大，放不下' };
+  dx = Math.max(-minOriginX, Math.min(dst.width - maxX, dx));
+  dy = Math.max(-minOriginY, Math.min(dst.height - maxY, dy));
+  const placed: { data: MapObject; groups: CellGroup[] }[] = [];
+  for (const item of cb.items) {
+    const data = cloneAuthoredObject(item.data);
+    data.x += dx; data.y += dy;
+    if (data.kind !== 'zone' && furnitureSweepBlocked(dst, data, data.x, data.y)) {
+      return { error: `「${data.name}」在目标位置被墙挡住，换个位置再贴` };
+    }
+    const groups: CellGroup[] = [];
+    for (const g of item.groups) {
+      if (g.texture?.mediaId && !w.media.some((m) => m.id === g.texture!.mediaId)) continue;
+      // 复制时记下来源地图的小格宽；源地图后来改尺寸/删掉也不影响这一份。
+      const sw = cb.sourceWidth * 3;
+      const out: number[] = [];
+      for (const key of g.cells) {
+        const gx = key % sw + dx * 3;
+        const gy = Math.floor(key / sw) + dy * 3;
+        if (gx >= 0 && gy >= 0 && gx < dst.width * 3 && gy < dst.height * 3) out.push(gy * dst.width * 3 + gx);
+      }
+      if (!out.length) continue;
+      const next: CellGroup = { ...g, id: uid(), objectId: data.id, cells: out };
+      delete next.sourceId; delete next.textureKey;
+      const bounds = groupBounds(dst.width, out, dst.height);
+      if (bounds) next.bounds = bounds; else delete next.bounds;
+      groups.push(next);
+    }
+    placed.push({ data, groups });
+  }
+  update((d) => {
+    const m = findMap(d, mapId);
+    if (!m) return;
+    m.objects.push(...placed.map((p) => p.data));
+    m.groups = [...(m.groups ?? []), ...placed.flatMap((p) => p.groups)];
+  });
+  const ids = placed.map((p) => p.data.id);
+  setUI({ selection: { type: 'object', mapId, id: ids[0], ids }, tab: 'inspect' });
+  toast(`已粘贴 ${ids.length} 件`);
+  return ids;
+}
+
+/** 一次删一组：墙带门一起删，流程图引用、房间复位、记忆投影一起清掉；整组只占一步撤销。 */
+export function deleteMapObjects(mapId: string, objectIds: readonly string[]) {
+  const ids = [...new Set(objectIds)];
+  if (!ids.length) return;
+  const map = findMap(getWorld(), mapId);
+  if (map?.slidingPuzzles?.some((p) => ids.some((id) => p.objectIds.includes(id) || p.gateId === id
+    || map.objects.some(o => o.id === p.gateId && o.opening?.wallId === id)))) {
+    return toast('选中的物件里有滑块棋盘的块或关联门，请先在工程数据里解除棋盘关联');
+  }
+  update((d) => {
+    const m = findMap(d, mapId);
+    if (!m) return;
+    const removed = new Set(ids);
+    // 删墙时把挂在它上面的门一起带走，和单件删除同一口径。
+    for (const o of m.objects) if (o.opening?.wallId && removed.has(o.opening.wallId)) removed.add(o.id);
     m.objects = m.objects.filter(o => !removed.has(o.id));
     if (m.groups) m.groups = m.groups.filter((g) => !g.objectId || !removed.has(g.objectId));
     const pruneObjectGroups = (L: { seen: { groups?: CellGroup[] } }) => { if (L.seen.groups) L.seen.groups = L.seen.groups.filter((g) => !g.objectId || !removed.has(g.objectId)); };
@@ -213,6 +646,11 @@ export function deleteMapObject(mapId: string, objectId: string) {
   });
   setUI({ selection: null });
 }
+
+export function deleteMapObject(mapId: string, objectId: string) {
+  deleteMapObjects(mapId, [objectId]);
+}
+
 
 /** 同一条规则供方向按钮、坐标输入和 GM 拖动使用。试演只能改当前试演地图。 */
 export function moveSlidingObject(mapId: string, objectId: string, x: number, y: number): string | null {

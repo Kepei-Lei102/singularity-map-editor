@@ -4,8 +4,8 @@ import { JudgmentPanel } from './components/JudgmentPanel';
 import { SessionAI } from './components/SessionAI';
 import { SkillPanel } from './components/SkillPanel';
 import { listenPlayerDecisions } from './rules/consent';
-import { canEditMap, getRealWorld, getUI, getWorld, redo, setUI, toast, undo, update, useUI, useWorld, type Mode, type Tab } from './core/store';
-import { exportWorldJson, autoLoadFromLauncher, checkDiskTarget, deleteMapObject, exportProject, findMap, hasBackup, importAnyFile, restoreBackup, saveToDisk, startFreshWorld } from './runtime/actions';
+import { canEditMap, getRealWorld, getUI, getWorld, redo, selectedObjectIds, setUI, toast, undo, update, useUI, useWorld, type Mode, type Tab } from './core/store';
+import { copyObjectsToClipboard, exportWorldJson, autoLoadFromLauncher, checkDiskTarget, deleteMapObjects, exportProject, findMap, hasBackup, importAnyFile, pasteObjectsFromClipboard, restoreBackup, saveToDisk, startFreshWorld } from './runtime/actions';
 import { demoWorld, emptyWorld } from './core/defaults';
 import { broadcastWorld, listenAsEditor, openPlayerWindow, send } from './runtime/sync';
 import { saveFailedNow, storageOK } from './core/store';
@@ -51,7 +51,7 @@ function deleteSelection() {
   const sel = getUI().selection;
   if (!sel) return;
   if (sel.type !== 'token' && !canEditMap(getUI())) return;
-  if (sel.type === 'object') return deleteMapObject(sel.mapId, sel.id);
+  if (sel.type === 'object') return deleteMapObjects(sel.mapId, selectedObjectIds(sel));
   update((d) => {
     if (sel.type === 'token') { const m = findMap(d, sel.mapId); if (m) m.tokens = m.tokens.filter((t) => t.id !== sel.id); }
     if (sel.type === 'conn') d.connections = d.connections.filter((c) => c.id !== sel.id);
@@ -117,6 +117,27 @@ function Editor() {
       }
       if (mod && e.key.toLowerCase() === 'y' && !typing) { e.preventDefault(); redo(); return; }
       if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); if (!getUI().trial) saveToDisk(); return; }
+      // 复制/粘贴一整组物件：只在地图画布上用，输入框里的 ⌘C/⌘V 照常交给浏览器。
+      if (mod && !typing && e.key.toLowerCase() === 'c') {
+        const sel = getUI().selection;
+        if (sel?.type === 'object') {
+          e.preventDefault();
+          copyObjectsToClipboard(sel.mapId, selectedObjectIds(sel));
+        }
+        return;
+      }
+      if (mod && !typing && e.key.toLowerCase() === 'v') {
+        const ui = getUI();
+        if (!canEditMap(ui)) { toast('当前状态不能改地图，先回编辑模式'); return; }
+        const target = ui.selection?.type === 'cell' && ui.selection.mapId === ui.mapId
+          ? ui.selection
+          : ui.pick?.mapId === ui.mapId ? ui.pick : null;
+        if (!target) { toast('先在地图上点一个目标格，再粘贴'); return; }
+        e.preventDefault();
+        const r = pasteObjectsFromClipboard(ui.mapId, target.x, target.y);
+        if ('error' in r) toast(r.error);
+        return;
+      }
       // Alt/Option + 字母是在打字（macOS 上 Option+U 出「¨」），别当成快捷键。
       if (typing || mod || e.altKey) return;
       // 按住不放的连发不算新的一次按键：不然后双工具的字母会来回切。
@@ -133,7 +154,7 @@ function Editor() {
       }
       if (e.key === '[') { const p = panels.current.left; p.setOpen(!p.open); return; }
       if (e.key === ']') { const p = panels.current.right; p.setOpen(!p.open); return; }
-      if (e.key === 'Escape') setUI({ pendingConn: null, pendingPrefab: null, pendingGlobalPrefab: null, selection: null, tool: 'select', heightRect: null });
+      if (e.key === 'Escape') setUI({ pendingConn: null, pendingPrefab: null, pendingGlobalPrefab: null, pendingCombo: null, selection: null, tool: 'select', heightRect: null });
       else if (e.key === 'Delete' || e.key === 'Backspace') deleteSelection();
       else {
         // 一个字母可能带两个工具：按一下用上次的，再按一下切到另一个。
@@ -222,7 +243,7 @@ function Editor() {
             <div className="map-badge">{map.layer} · F{map.floor} · {map.name}　<span className="muted">{map.width}×{map.height}</span></div>
             <button className="fit-btn" title="把整张图缩放到可见范围" onClick={() => setUI((st) => { const v = { ...st.views }; delete v[map.id]; return { views: v }; })}>⤢ 适配</button>
             {ui.pendingConn && <div className="banner">正在连线：起点在「{findMap(world, ui.pendingConn.mapId)?.name}」{cellName(ui.pendingConn.x, ui.pendingConn.y)}，点终点（可以先切到别的地图），Esc 取消</div>}
-            <div className="help">滚轮缩放 · P 平移地图 · 空格+拖动 / 右键拖动 平移 · 双击连接点跳转</div>
+            <div className="help">滚轮缩放 · 空白拖动框选 · 空格/右键拖动平移 · ⌘C/⌘V 复制粘贴 · 删除整组 · 双击连接点跳转</div>
             <MediaDock />
         
           </div>
