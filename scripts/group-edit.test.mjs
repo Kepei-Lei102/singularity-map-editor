@@ -402,6 +402,20 @@ test('整组旋转 90°：家具宽高交换，墙门跟着转，回退一步', 
   assert.deepEqual({ x: back.objects.find((o) => o.id === 'o1').x, w: back.objects.find((o) => o.id === 'o1').w }, { x: 1, w: 2 });
 });
 
+test('整组旋转 180°：宽高不变，位置对角换位', () => {
+  const w = api.emptyWorld();
+  const m = w.maps[0];
+  m.objects = [
+    { ...api.newObject('object', 1, 1, 2, 1), id: 'a', name: 'A' },
+    { ...api.newObject('object', 5, 1, 2, 1), id: 'b', name: 'B' },
+  ];
+  api.replaceWorld(w);
+  assert.equal(api.transformObjects(api.getWorld().maps[0].id, ['a', 'b'], 2, false), 2);
+  const now = api.getWorld().maps[0];
+  assert.deepEqual({ x: now.objects.find((o) => o.id === 'a').x, y: now.objects.find((o) => o.id === 'a').y, w: now.objects.find((o) => o.id === 'a').w }, { x: 5, y: 1, w: 2 });
+  assert.deepEqual({ x: now.objects.find((o) => o.id === 'b').x, y: now.objects.find((o) => o.id === 'b').y, w: now.objects.find((o) => o.id === 'b').w }, { x: 1, y: 1, w: 2 });
+});
+
 test('整组镜像后脚印回到整格，会拿掉旧 anchor；需要时给新的', () => {
   const w = api.emptyWorld();
   const m = w.maps[0];

@@ -947,3 +947,22 @@ test('0.4.3 UI 契约：组合平级标签、24px 点击目标、焦点环和 11
   assert.match(app, /if \(e\.key === 'Escape' && closeTopModal\(\)\)/);
   assert.match(fields, /role="group" aria-labelledby/);
 });
+
+test('0.4.4 备团契约：地图搜索/折叠、整组 180/270、组合预览', async () => {
+  const [css, sidebar, inspector, prefab] = await Promise.all([
+    readFile(join(root, 'src/styles.css'), 'utf8'),
+    readFile(join(root, 'src/components/Sidebar.tsx'), 'utf8'),
+    readFile(join(root, 'src/components/Inspector.tsx'), 'utf8'),
+    readFile(join(root, 'src/components/PrefabPanel.tsx'), 'utf8'),
+  ]);
+  assert.match(css, /\.map-search \{/);
+  assert.match(css, /\.layer-name \{/);
+  assert.match(css, /\.pf-combo-thumb \{/);
+  assert.match(sidebar, /placeholder="搜地图名 \/ 楼层"/);
+  assert.match(sidebar, /className="layer-name" aria-expanded=\{!closed\}/);
+  assert.match(inspector, /transformObjects\(mapId, ids, 2, false\)/);
+  assert.match(inspector, /transformObjects\(mapId, ids, 3, false\)/);
+  assert.match(prefab, /<ComboThumb combo=\{c\} \/>/);
+  assert.match(prefab, /transformObjects\(selected\.mapId, selectedObjectIds\(selected\), 2, false\)/);
+  assert.match(prefab, /transformObjects\(selected\.mapId, selectedObjectIds\(selected\), 3, false\)/);
+});

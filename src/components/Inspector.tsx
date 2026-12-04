@@ -514,6 +514,8 @@ export function BatchObjectsPanel({ world, mapId, ids, primaryId, ui }: {
         </div>
         <div className="btns">
           <button className="small" onClick={() => transformObjects(mapId, ids, 1, false)}>整组转 90°</button>
+          <button className="small" onClick={() => transformObjects(mapId, ids, 2, false)}>整组转 180°</button>
+          <button className="small" onClick={() => transformObjects(mapId, ids, 3, false)}>整组转 270°</button>
           <button className="small" onClick={() => transformObjects(mapId, ids, 0, true)}>整组镜像</button>
         </div>
         <div className="hint">旋转/镜像以整组外框左上角为基准，墙和门会一起带；转完压墙或超出地图会整批不动。</div>

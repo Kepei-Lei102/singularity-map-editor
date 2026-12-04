@@ -28,6 +28,14 @@ export function Sidebar() {
   const terrain = w.terrains.find((t) => t.id === ui.terrainId);
   const material = (w.materials ?? []).find((m) => m.id === ui.materialId);
   const cur = w.maps.find((m) => m.id === ui.mapId);
+  const [mapQuery, setMapQuery] = useState('');
+  const [closedLayers, setClosedLayers] = useState<string[]>([]);
+  const q = mapQuery.trim().toLowerCase();
+  const mapsOf = (layer: string) => w.maps
+    .filter((m) => m.layer === layer)
+    .filter((m) => !q || m.name.toLowerCase().includes(q) || `f${m.floor}`.includes(q))
+    .sort((a, b) => a.floor - b.floor);
+  const matches = layers.reduce((n, layer) => n + mapsOf(layer).length, 0);
 
   return (
     <aside className="sidebar">
@@ -38,20 +46,36 @@ export function Sidebar() {
           setUI({ mapId: m.id, selection: null });
         }}>＋</button>
       )}>
+        {(w.maps.length > 1 || mapQuery) && (
+          <input className="map-search" value={mapQuery} placeholder="搜地图名 / 楼层"
+            aria-label="搜索地图" onChange={(e) => setMapQuery(e.target.value)} />
+        )}
         <div className="map-list">
-          {layers.map((layer) => (
-            <div key={layer} className="layer">
-              <div className="layer-name">{layer}</div>
-              {w.maps.filter((m) => m.layer === layer).sort((a, b) => a.floor - b.floor).map((m) => (
-                <button key={m.id} type="button" className={`map-item ${m.id === ui.mapId ? 'on' : ''}`}
-                  aria-pressed={m.id === ui.mapId} title={`${layer} · F${m.floor} · ${m.name}`}
-                  onClick={() => setUI({ mapId: m.id, selection: null })}>
-                  <span className="floor">F{m.floor}</span> {m.name}
-                  {w.playerMapId === m.id && <span title="玩家正在看">👁</span>}
+          {layers.map((layer) => {
+            const maps = mapsOf(layer);
+            if (!maps.length) return null;
+            const closed = !q && closedLayers.includes(layer);
+            return (
+              <div key={layer} className="layer">
+                <button type="button" className="layer-name" aria-expanded={!closed}
+                  onClick={() => { if (q) return; setClosedLayers((prev) => prev.includes(layer)
+                    ? prev.filter((x) => x !== layer)
+                    : [...prev, layer]); }}>
+                  <span className="layer-caret">{closed ? '▸' : '▾'}</span>{layer}
+                  <span className="pf-count">{maps.length}</span>
                 </button>
-              ))}
-            </div>
-          ))}
+                {!closed && maps.map((m) => (
+                  <button key={m.id} type="button" className={`map-item ${m.id === ui.mapId ? 'on' : ''}`}
+                    aria-pressed={m.id === ui.mapId} title={`${layer} · F${m.floor} · ${m.name}`}
+                    onClick={() => setUI({ mapId: m.id, selection: null })}>
+                    <span className="floor">F{m.floor}</span> {m.name}
+                    {w.playerMapId === m.id && <span title="玩家正在看">👁</span>}
+                  </button>
+                ))}
+              </div>
+            );
+          })}
+          {q && !matches && <div className="hint">没有匹配的地图。</div>}
         </div>
       </Section>
 

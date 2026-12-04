@@ -19,7 +19,9 @@ import {
 } from '../runtime/indexAI';
 import { loadAdvisorSettings, saveAdvisorSettings, type AdvisorSettings } from '../runtime/sessionAI';
 import { useBlobUrl } from '../runtime/media';
-import type { ObjectPrefab } from '../core/types';
+import type { ComboTemplate, ObjectPrefab } from '../core/types';
+import { objectRect } from '../scene/architecture';
+import { CS } from '../core/util';
 import { Row, Section } from './fields';
 import { useModalEscape } from './useModalEscape';
 
@@ -29,6 +31,89 @@ function Thumb({ mediaId, icon, color }: { mediaId?: string; icon?: string; colo
   const url = useBlobUrl(mediaId);
   if (url) return <img className="pf-thumb" src={url} alt="" draggable={false} />;
   return <span className="pf-thumb pf-thumb-empty" style={{ borderColor: color ?? undefined }}>{icon || '□'}</span>;
+}
+
+/** 组合模板的小地图预览：普通物件画色块，墙画线段，门画在墙上的开口位置。
+ *  只做辨识用的示意图，不加载贴图，也不参与点选；卡片本身仍然是按钮。 */
+function ComboThumb({ combo }: { combo: ComboTemplate }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const cv = ref.current;
+    if (!cv) return;
+    const W = 168, H = 96, pad = 10;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    cv.width = Math.round(W * dpr);
+    cv.height = Math.round(H * dpr);
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#14151a';
+    ctx.fillRect(0, 0, W, H);
+
+    const scale = Math.max(0.05, Math.min((W - pad * 2) / (combo.w * CS), (H - pad * 2) / (combo.h * CS)));
+    const ox = (W - combo.w * CS * scale) / 2;
+    const oy = (H - combo.h * CS * scale) / 2;
+    ctx.save();
+    ctx.translate(ox, oy);
+    ctx.scale(scale, scale);
+
+    // 一格一条很淡的网格线，先让人看出模板占了几格。
+    ctx.strokeStyle = 'rgba(255,255,255,.07)';
+    ctx.lineWidth = 1 / scale;
+    for (let x = 0; x <= combo.w; x++) {
+      ctx.beginPath(); ctx.moveTo(x * CS, 0); ctx.lineTo(x * CS, combo.h * CS); ctx.stroke();
+    }
+    for (let y = 0; y <= combo.h; y++) {
+      ctx.beginPath(); ctx.moveTo(0, y * CS); ctx.lineTo(combo.w * CS, y * CS); ctx.stroke();
+    }
+
+    for (const o of combo.objects) {
+      if (o.geometry || o.opening) continue;
+      const r = objectRect(o);
+      ctx.fillStyle = o.color || '#7a8190';
+      ctx.fillRect(r.x * CS + 1, r.y * CS + 1, Math.max(2, r.w * CS - 2), Math.max(2, r.h * CS - 2));
+      ctx.strokeStyle = 'rgba(0,0,0,.45)';
+      ctx.lineWidth = 1 / scale;
+      ctx.strokeRect(r.x * CS + 1, r.y * CS + 1, Math.max(2, r.w * CS - 2), Math.max(2, r.h * CS - 2));
+    }
+
+    for (const o of combo.objects) {
+      const g = o.geometry;
+      if (!g) continue;
+      ctx.strokeStyle = o.color || '#a8adb8';
+      ctx.lineWidth = Math.max(1.2, Math.min(4, (g.thickness ?? 100) / 750 * CS));
+      ctx.lineCap = 'butt';
+      ctx.beginPath();
+      ctx.moveTo(g.a.x / 3 * CS, g.a.y / 3 * CS);
+      ctx.lineTo(g.b.x / 3 * CS, g.b.y / 3 * CS);
+      ctx.stroke();
+    }
+
+    for (const o of combo.objects) {
+      const op = o.opening;
+      if (!op) continue;
+      const wall = combo.objects.find((x) => x.id === op.wallId && x.geometry);
+      if (!wall?.geometry) continue;
+      const g = wall.geometry;
+      const len = Math.hypot(g.b.x - g.a.x, g.b.y - g.a.y);
+      if (len <= 0) continue;
+      const t0 = Math.max(0, Math.min(1, op.offset / len));
+      const t1 = Math.max(0, Math.min(1, (op.offset + op.width) / len));
+      ctx.strokeStyle = o.color || '#e0b170';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo((g.a.x + (g.b.x - g.a.x) * t0) / 3 * CS, (g.a.y + (g.b.y - g.a.y) * t0) / 3 * CS);
+      ctx.lineTo((g.a.x + (g.b.x - g.a.x) * t1) / 3 * CS, (g.a.y + (g.b.y - g.a.y) * t1) / 3 * CS);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(255,209,102,.22)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(ox, oy, combo.w * CS * scale, combo.h * CS * scale);
+  }, [combo]);
+  return <canvas ref={ref} className="pf-thumb pf-combo-thumb" aria-hidden="true" />;
 }
 
 function depthOf(path: string) { return path.split('/').length; }
@@ -615,12 +700,17 @@ export function PrefabPanel() {
               setComboMirror(e.target.checked);
               if (ui.pendingCombo) setUI({ pendingCombo: { ...ui.pendingCombo, mirror: e.target.checked } });
             }} /> 镜像</label>
-            <button className="small" disabled={!selected || !edit}
-              title="按选中组外框原地转 90°，墙和门一起带"
-              onClick={() => { if (selected) transformObjects(selected.mapId, selectedObjectIds(selected), 1, false); }}>当前组转 90°</button>
-            <button className="small" disabled={!selected || !edit}
-              title="按选中组外框左右镜像，墙和门一起带"
-              onClick={() => { if (selected) transformObjects(selected.mapId, selectedObjectIds(selected), 0, true); }}>当前组镜像</button>
+            <div className="pf-combo-transform">
+              <span className="pf-combo-transform-label">选中组</span>
+              <button className="small" disabled={!selected || !edit} title="按选中组外框原地转 90°，墙和门一起带"
+                onClick={() => { if (selected) transformObjects(selected.mapId, selectedObjectIds(selected), 1, false); }}>90°</button>
+              <button className="small" disabled={!selected || !edit} title="按选中组外框原地转 180°，墙和门一起带"
+                onClick={() => { if (selected) transformObjects(selected.mapId, selectedObjectIds(selected), 2, false); }}>180°</button>
+              <button className="small" disabled={!selected || !edit} title="按选中组外框原地转 270°，墙和门一起带"
+                onClick={() => { if (selected) transformObjects(selected.mapId, selectedObjectIds(selected), 3, false); }}>270°</button>
+              <button className="small" disabled={!selected || !edit} title="按选中组外框左右镜像，墙和门一起带"
+                onClick={() => { if (selected) transformObjects(selected.mapId, selectedObjectIds(selected), 0, true); }}>镜像</button>
+            </div>
           </div>
           {combos.length ? (
             <div className="pf-grid">
@@ -645,7 +735,7 @@ export function PrefabPanel() {
                       const next = armedCombo?.id === c.id ? null : { id: c.id, rotate: comboRot, mirror: comboMirror };
                       setUI({ pendingCombo: next, pendingPrefab: null, pendingGlobalPrefab: null, tool: 'select' });
                     }}>
-                    <span className="pf-thumb pf-thumb-empty">▦</span>
+                    <ComboThumb combo={c} />
                     <span className="pf-name">{c.name}</span>
                     <span className="pf-meta">{c.w}×{c.h} · {c.objects.length} 件</span>
                   </button>
