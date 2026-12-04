@@ -7,7 +7,7 @@
 ## v0.4.3 试用版
 
 单文件构建：`npm run build:single` 产出 `release-build/index.html`，双击就能开（不用起服务器）。
-发布包按 `release/` 下的目录结构装：`奇点之后地图编辑器.html` + `使用说明.md` + `示例·美术房.tsmap.zip`。
+发布包按 `release/` 下的目录结构装：`奇点之后地图编辑器.html` + `使用说明.md` + `示例·美术房.tsmap.zip` + `dice/`（三维骰盘资源）。
 
 - 第一次打开会先给一页「5 步做一间房」；关掉后从「文件 → 入门：5 步做一间房」还能再打开。
 - 快捷键：空白左键拖动框选；`空格` / 中键 / 右键拖动平移；`⌘C` / `⌘V` 跨地图复制粘贴；`⌘Z` 撤销；`Delete` 整组删除。
@@ -196,10 +196,11 @@ AI 网关仅在主持人端开放，本机同源校验与每次启动口令保�
 ## 打包给别人用
 
 ```bash
-npm run build:single           # 打成单个 html，在 release-build/ 里
+npm run build:single           # 只打单个 html，在 release-build/ 里
+npm run build:release          # 单文件 + online.cjs + dice/ + 文档，组装 release/…zip
 ```
 
-三维骰盘使用随构建复制的 `dice/` 资源目录，需要 HTTP 服务。直接双击单 HTML 的离线模式仍可使用地图功能，但不支持三维骰盘或 AI 网关。骰盘中的 Three.js、cannon-es、SunCalc 许可随 `public/dice/vendor/` 保留。
+`build:release` 会把 `dice/` 静态资源一起装进发布包；线上入口用 `--assets .` 发这个目录，所以「骰子判定」能直接加载。直接双击单 HTML 的离线模式仍可使用地图功能，但不支持三维骰盘或 AI 网关。骰盘中的 Three.js、cannon-es、SunCalc 许可随 `public/dice/vendor/` 保留。
 
 ## 开发
 
