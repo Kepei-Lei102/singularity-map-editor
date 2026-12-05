@@ -72,7 +72,8 @@ test('墙挡死，墙后一格都看不见', () => {
   const map = mkMap(20, 3);
   setTerrain(map, 3, 1, 'wall');
   const cost = cellSightCost(world, map, 1.6);
-  assert.equal(canSee(cost, 20, 0, 1, 3, 1), false);
+  // 目标格本身总是看得见：墙格自己可见，但墙后的格子被它挡死。
+  assert.equal(canSee(cost, 20, 0, 1, 3, 1), true);
   assert.equal(canSee(cost, 20, 0, 1, 4, 1), false);
 });
 
@@ -86,6 +87,16 @@ test('物件按身高折算：桌子挡一部分，墙高挡死', () => {
   assert.ok(objectSightCost(low, eye) < objectSightCost(table, eye));
   // 显式系数优先
   assert.equal(objectSightCost({ ...table, sightCost: 0.5 }, eye), 0.5);
+});
+
+test('比眼高的家具本身看得见，但它挡住后面的格子', () => {
+  const map = mkMap(20, 5);
+  const tall = { id: 'w', kind: 'object', name: '高书架', x: 5, y: 2, w: 1, h: 1, height: 2.4, color: '', icon: '', states: ['正常'], state: 0, notes: '', hidden: false, secrets: [], media: [], enabled: true };
+  map.objects = [tall];
+  const eye = { x: 2, y: 2, sex: '男' };
+  // 目标格自己的“完全挡死”系数只拦后面，不拦目标本身；否则高家具永远是 fog 0，玩家端只剩一块纯黑。
+  assert.equal(visiblePoint(world, map, eye, { x: 5.5, y: 2.5 }), true);
+  assert.equal(visiblePoint(world, map, eye, { x: 6.5, y: 2.5 }), false);
 });
 
 test('D100 区收窄到 60°，D20 区 120°', () => {

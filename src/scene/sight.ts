@@ -155,6 +155,14 @@ export function cellSightTotal(cost: Float32Array, width: number, x0: number, y0
     if (px !== x && py !== y && cost[py * width + x] >= FULL_BLOCK && cost[y * width + px] >= FULL_BLOCK) return Infinity;
     sum += cost[y * width + x];
   }
+  // 目标格本身总是看得见。墙格/比眼高还高的物件在目标格上的“完全挡死”
+  // 系数只该拦它后面的格子，不该把目标自己算黑；否则 >= 眼高的家具和墙
+  // 永远是未探索（fog 0），玩家端就是一整块纯黑，揭幕名称也救不回来。
+  if (line.length > 1) {
+    const [tx, ty] = line[line.length - 1];
+    const targetCost = cost[ty * width + tx];
+    if (targetCost >= FULL_BLOCK) sum -= targetCost;
+  }
   return sum;
 }
 
