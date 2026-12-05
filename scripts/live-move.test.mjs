@@ -47,14 +47,15 @@ function setup(facing = '东') {
 
 const token = (mapId) => api.getWorld().maps.find((m) => m.id === mapId).tokens.find((t) => t.id === 't1');
 
-test('正式带团：第一下转身，第二下走一格', () => {
+test('正式带团：换方向直接转身并走一格', () => {
   const mapId = setup('东');
   api.onMove({ type: 'move', dx: 0, dy: -1 }, 'b1');
   assert.equal(token(mapId).facing, '北');
-  assert.deepEqual([token(mapId).x, token(mapId).y], [4, 4]);
+  assert.deepEqual([token(mapId).x, token(mapId).y], [4, 3], '不需要第二下才走');
 
-  api.onMove({ type: 'move', dx: 0, dy: -1 }, 'b1');
-  assert.deepEqual([token(mapId).x, token(mapId).y], [4, 3]);
+  api.onMove({ type: 'move', dx: 1, dy: 0 }, 'b1');
+  assert.equal(token(mapId).facing, '东');
+  assert.deepEqual([token(mapId).x, token(mapId).y], [5, 3]);
 });
 
 test('正式带团：墙、坑、高低差都拒绝，棋子不动', () => {
