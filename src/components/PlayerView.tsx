@@ -12,6 +12,18 @@ import { DiceTray, type DiceTrayRecord } from './DiceTray';
 import { hpOf } from '../rules/combat';
 import { groupPublicSkills } from '../core/skillTree';
 import { damageLanded, damageLost } from '../runtime/trial';
+import type { MoveToken } from '../runtime/messages';
+import { applyMoveTokens } from '../runtime/worldPatch';
+
+/** 方向键/WASD → 四向一步。线上自由移动不在这里做斜走。 */
+const MOVE_KEYS: Record<string, [number, number]> = {
+  arrowup: [0, -1], arrowdown: [0, 1], arrowleft: [-1, 0], arrowright: [1, 0],
+  w: [0, -1], a: [-1, 0], s: [0, 1], d: [1, 0],
+};
+/** 按住时走一格的节奏；慢一点也比把 30Hz 连发全灌给主持人好。 */
+const MOVE_INTERVAL_MS = 110;
+/** 回执一直没来就放掉在途请求，别让一次丢包卡死后面的按键。 */
+const MOVE_REQUEST_TIMEOUT_MS = 1500;
 
 export type PlayerMedia = { mediaId: string; label: string; mime: string; blob?: Blob; url?: string; failed?: boolean; progress?: { received: number; total?: number } };
 
@@ -70,6 +82,67 @@ export function PlayerView() {
   useEffect(() => { heldRef.current = held; }, [held]);
   /** 自己按方向键走格子的结果。没消息就是成了。 */
   const [moveNote, setMoveNote] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  // 方向键输入：固定节奏 + 只留一个在途请求。线上移动是主持人权威，
+  // 但玩家的画面可以先用回执里的位置动起来，不用等整份 world。
+  const heldKeysRef = useRef(new Map<string, [number, number]>());
+  const wantDirRef = useRef<[number, number] | null>(null);
+  const pendingMoveRef = useRef<{ id: string; at: number } | null>(null);
+  const moveSeqRef = useRef(0);
+  const moveTimerRef = useRef<number | undefined>(undefined);
+  const lastMoveAtRef = useRef(0);
+  const pumpMoveRef = useRef<() => void>(() => {});
+
+  const clearMoveTimer = () => {
+    if (moveTimerRef.current === undefined) return;
+    window.clearTimeout(moveTimerRef.current);
+    moveTimerRef.current = undefined;
+  };
+  const scheduleMovePump = (delay: number) => {
+    clearMoveTimer();
+    moveTimerRef.current = window.setTimeout(() => {
+      moveTimerRef.current = undefined;
+      pumpMoveRef.current();
+    }, Math.max(0, delay));
+  };
+  const applyMoveToken = (token: MoveToken) => {
+    setWorld((cur) => applyMoveTokens(cur, [token]));
+  };
+
+  const pumpMove = () => {
+    const d = wantDirRef.current;
+    if (!d) return;
+    if (heldRef.current) return;
+    const flags = moveFlagsRef.current;
+    if (flags && !flags.allowed) {
+      wantDirRef.current = null;
+      setMoveNote({ ok: false, msg: flags.reason ?? '现在不能移动' });
+      return;
+    }
+    const now = Date.now();
+    const pending = pendingMoveRef.current;
+    if (pending) {
+      if (now - pending.at < MOVE_REQUEST_TIMEOUT_MS) { scheduleMovePump(40); return; }
+      pendingMoveRef.current = null;
+    }
+    const wait = Math.max(0, MOVE_INTERVAL_MS - (now - lastMoveAtRef.current));
+    if (wait > 0) { scheduleMovePump(wait); return; }
+    const id = `mv${++moveSeqRef.current}`;
+    pendingMoveRef.current = { id, at: now };
+    lastMoveAtRef.current = now;
+    send({ type: 'move', dx: d[0], dy: d[1], id });
+    scheduleMovePump(MOVE_INTERVAL_MS);
+  };
+  pumpMoveRef.current = pumpMove;
+
+  // 技能发动/主持人接管时停掉按住的方向，免得解除后突然接着冲出去。
+  useEffect(() => {
+    if (!held) return;
+    heldKeysRef.current.clear();
+    wantDirRef.current = null;
+    clearMoveTimer();
+  }, [held]);
+
   /** 轮到自己掷的判定。玩家不能拒掷，所以只给「掷」。 */
   const [pending, setPending] = useState<PendingJudgment | null>(null);
   /** 主持人叫到电子锁前输密码。只带门名，不带作者密码。 */
@@ -146,6 +219,8 @@ export function PlayerView() {
         setCodeRequest(m.world.pendingCode ?? null);
         // 线上房间：本地贴图/物件媒体按存储名向主持人要；远程素材由玩家从 CDN 直接拉。
         if (onlineNow && assets.current) void assets.current.request((m.world.media ?? []).filter((mm) => !mediaIsRemote(mm)).map(assetKeyOf));
+      } else if (m.type === 'world-patch') {
+        setWorld((cur) => applyMoveTokens(cur, m.moves));
       } else if (m.type === 'judge-request') { setPending(m.judgment); setRolled(null); }
       else if (m.type === 'judge-cancel') { setPending(null); setRolled(null); }
       else if (m.type === 'code-request') { setCodeRequest(m.request); }
@@ -154,7 +229,25 @@ export function PlayerView() {
         if (m.text) setCodeFeedback(m.text);
       }
       else if (m.type === 'clear') { assets.current?.reset(); applyMediaIndex(null); setWorld(null); setMedia(null); setFocus(null); setCast(null); setPending(null); setRolled(null); setCodeRequest(null); setCodeSent(false); setCodeText(''); setCodeFeedback(null); }
-      else if (m.type === 'move-result') setMoveNote(m.ok ? (m.kind === 'prompt' ? { ok: true, msg: m.msg } : null) : { ok: false, msg: m.msg });
+      else if (m.type === 'move-result') {
+        const waiting = pendingMoveRef.current;
+        if (waiting && m.id && m.id !== waiting.id) return; // 过期回执：别拿旧位置盖掉新的
+        if (waiting) pendingMoveRef.current = null;
+        if (m.token) applyMoveToken(m.token);
+        if (!m.ok) {
+          // 走不通就停下：别按住键继续每 110ms 刷一次失败。坑/攀爬需要二次确认，也不能自动连发。
+          wantDirRef.current = null;
+          clearMoveTimer();
+          setMoveNote({ ok: false, msg: m.msg });
+        } else if (m.kind === 'prompt') {
+          wantDirRef.current = null;
+          clearMoveTimer();
+          setMoveNote({ ok: true, msg: m.msg });
+        } else {
+          setMoveNote(null);
+          if (wantDirRef.current) scheduleMovePump(0);
+        }
+      }
       else if (m.type === 'play') {
         if (mediaRef.current) assets.current?.cancel([mediaRef.current.mediaId]);
         setMedia({ mediaId: m.mediaId, label: m.label, mime: m.mime, blob: m.blob, url: m.url, failed: false, progress: undefined });
@@ -188,15 +281,19 @@ export function PlayerView() {
     return () => { cancelled = true; off?.(); assets.current?.reset(); assets.current = null; applyMediaIndex(null); };
   }, []);
 
-  // 方向键走一格，发给见证者那边执行。焦点在输入框里就不抢。
+  // 方向键/WASD 走一格，发给主持人执行。焦点在输入框里就不抢；⌘/Ctrl/Alt 组合键留给浏览器。
+  // 不直接把浏览器的 30Hz 连发变成 30 次 move：第一次立即走，按住时按固定节奏走，
+  // 且同一时间只留一个在途请求，避免网络慢时积出一长串补走。
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
+    const onKeyDown = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)) return;
-      const dir: Record<string, [number, number]> = { arrowup: [0, -1], arrowdown: [0, 1], arrowleft: [-1, 0], arrowright: [1, 0], w: [0, -1], a: [-1, 0], s: [0, 1], d: [1, 0] };
-      const d = dir[e.key.toLowerCase()];
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const key = e.key.toLowerCase();
+      const d = MOVE_KEYS[key];
       if (!d) return;
       e.preventDefault();
+      if (e.repeat) return; // 按住由下面的固定节奏接管
       if (heldRef.current) return;
       const flags = moveFlagsRef.current;
       if (flags && !flags.allowed) {
@@ -204,10 +301,39 @@ export function PlayerView() {
         setMoveNote({ ok: false, msg: flags.reason ?? '现在不能移动' });
         return;
       }
-      send({ type: 'move', dx: d[0], dy: d[1] });
+      // 同一个键重新按下时挪到 Map 末尾，保证“最后按下的方向”优先。
+      heldKeysRef.current.delete(key);
+      heldKeysRef.current.set(key, d);
+      wantDirRef.current = d;
+      scheduleMovePump(0);
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    const onKeyUp = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      if (!MOVE_KEYS[key]) return;
+      heldKeysRef.current.delete(key);
+      if (heldKeysRef.current.size === 0) {
+        wantDirRef.current = null;
+        clearMoveTimer();
+        return;
+      }
+      const dirs = [...heldKeysRef.current.values()];
+      wantDirRef.current = dirs[dirs.length - 1];
+      scheduleMovePump(0);
+    };
+    const onBlur = () => {
+      heldKeysRef.current.clear();
+      wantDirRef.current = null;
+      clearMoveTimer();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+      clearMoveTimer();
+    };
   }, []);
 
   // 一直停在「等待推送」多半是主持人端刷新过：绑定还在，但窗口不再是它打开的那个。

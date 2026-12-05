@@ -47,14 +47,15 @@ function setup(facing = '东') {
 
 const token = (mapId) => api.getWorld().maps.find((m) => m.id === mapId).tokens.find((t) => t.id === 't1');
 
-test('正式带团：第一下转身，第二下走一格', () => {
+test('正式带团：换方向直接转身并走一格', () => {
   const mapId = setup('东');
   api.onMove({ type: 'move', dx: 0, dy: -1 }, 'b1');
   assert.equal(token(mapId).facing, '北');
-  assert.deepEqual([token(mapId).x, token(mapId).y], [4, 4]);
+  assert.deepEqual([token(mapId).x, token(mapId).y], [4, 3], '不需要第二下才走');
 
-  api.onMove({ type: 'move', dx: 0, dy: -1 }, 'b1');
-  assert.deepEqual([token(mapId).x, token(mapId).y], [4, 3]);
+  api.onMove({ type: 'move', dx: 1, dy: 0 }, 'b1');
+  assert.equal(token(mapId).facing, '东');
+  assert.deepEqual([token(mapId).x, token(mapId).y], [5, 3]);
 });
 
 test('正式带团：墙、坑、高低差都拒绝，棋子不动', () => {
@@ -104,4 +105,23 @@ test('正式带团：走进触发区会落日志', () => {
   api.onMove({ type: 'move', dx: 1, dy: 0 }, 'b1');
   assert.deepEqual([token(mapId).x, token(mapId).y], [5, 4]);
   assert.ok(api.getWorld().log.some((l) => l.text.includes('门厅')), '进区日志');
+});
+
+test('主持端限流：1000ms 内第 13 步被拒，窗口过后恢复', async () => {
+  const mapId = setup('东');
+  // 左右来回走，位置一直合法；12 步是限额内的最后一步。
+  for (let i = 0; i < 6; i++) {
+    api.onMove({ type: 'move', dx: 1, dy: 0 }, 'b1');
+    api.onMove({ type: 'move', dx: -1, dy: 0 }, 'b1');
+  }
+  assert.deepEqual([token(mapId).x, token(mapId).y], [4, 4], '12 步都放行，回到原位');
+
+  // 第 13 步落在同一个窗口里，必须被拒；棋子不能动。
+  api.onMove({ type: 'move', dx: 1, dy: 0 }, 'b1');
+  assert.deepEqual([token(mapId).x, token(mapId).y], [4, 4], '第 13 步被限流');
+
+  // 过了 1000ms 窗口重新计数，可以继续走。
+  await new Promise((r) => setTimeout(r, 1050));
+  api.onMove({ type: 'move', dx: 1, dy: 0 }, 'b1');
+  assert.equal(token(mapId).x, 5, '窗口重置后能继续走');
 });

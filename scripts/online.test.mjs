@@ -407,22 +407,25 @@ test('线上正式带团：玩家自由走一格，主持人能暂停/关闭', a
   const first = seen.find((m) => m.type === 'world' && m.world.moveFlags?.allowed === true);
   assert.equal(first.world.moveFlags.allowed, true);
 
-  // 第一下只转身；第二下才走。和试玩同一套朝向规则。
-  player.send({ type: 'move', dx: 0, dy: -1 });
-  await waitFor(() => seen.some((m) => m.type === 'move-result' && m.kind === 'turn'));
+  // 线上自由移动：换方向时一次按键就转身并走一格，回执里带最终位置，玩家端不必等整份 world。
+  player.send({ type: 'move', dx: 0, dy: -1, id: 'm1' });
+  await waitFor(() => seen.some((m) => m.type === 'move-result' && m.id === 'm1' && m.kind === 'move'));
+  const ack = seen.find((m) => m.type === 'move-result' && m.id === 'm1');
+  assert.equal(ack.token?.facing, '北');
+  assert.deepEqual([ack.token?.x, ack.token?.y], [4, 3]);
   let tok = host.findMap(host.getWorld(), map.id).tokens.find((t) => t.id === 't1');
   assert.equal(tok.facing, '北');
-  assert.deepEqual([tok.x, tok.y], [4, 4]);
-
-  player.send({ type: 'move', dx: 0, dy: -1 });
-  await waitFor(() => seen.some((m) => m.type === 'move-result' && m.kind === 'move'));
-  tok = host.findMap(host.getWorld(), map.id).tokens.find((t) => t.id === 't1');
   assert.deepEqual([tok.x, tok.y], [4, 3]);
+
+  player.send({ type: 'move', dx: 0, dy: -1, id: 'm2' });
+  await waitFor(() => seen.some((m) => m.type === 'move-result' && m.id === 'm2' && m.kind === 'move'));
+  tok = host.findMap(host.getWorld(), map.id).tokens.find((t) => t.id === 't1');
+  assert.deepEqual([tok.x, tok.y], [4, 2]);
 
   // 主持人推一份世界，玩家端看到位置真的变了。
   host.send({ type: 'world', world: host.getWorld() });
   await waitFor(() => seen.some((m) => m.type === 'world'
-    && m.world.maps[0]?.tokens.some((t) => t.pcId === 'pc' && t.x === 4 && t.y === 3)));
+    && m.world.maps[0]?.tokens.some((t) => t.pcId === 'pc' && t.x === 4 && t.y === 2)));
 
   // 按角色暂停：玩家收到 moveFlags，按键被主持人拒绝，棋子不动。
   host.setLivePlayerPaused('pc', true);

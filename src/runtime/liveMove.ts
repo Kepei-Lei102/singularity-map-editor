@@ -9,11 +9,18 @@ import { appendEvent, newEvent } from '../rules/events';
 import { characterPathClear, nextTokenStep, setTokenPosition, tokenPosition } from '../scene/architecture';
 import { heightDiff } from '../scene/height';
 import { cellFloor } from '../scene/terrain';
-import { autoReveal, checkEnterTriggers } from './actions';
+import { checkEnterTriggers } from './actions';
 import { liveMoveFlagsFor, registerLiveMove } from './sync';
 import type { MoveOutcome } from './messages';
 
 const fail = (msg: string): MoveOutcome => ({ ok: false, msg, kind: 'failed' });
+
+/** 回执只带玩家端马上要用的字段，不把棋子卡、状态、弱点之类带出去。 */
+const snapshot = (t: Token): NonNullable<MoveOutcome['token']> => ({
+  id: t.id, x: t.x, y: t.y,
+  ...(t.subcell ? { subcell: { x: t.subcell.x, y: t.subcell.y } } : {}),
+  ...(t.facing ? { facing: t.facing } : {}),
+});
 
 /** 方向键 → 四向朝向。 */
 function dirOf(dx: number, dy: number): Facing {
@@ -54,34 +61,40 @@ export function liveMove(pcId: string, dx: number, dy: number): MoveOutcome {
   if (tok.stance === '躺' || tok.stance === '趴') return fail(`你正${tok.stance}着，先让主持人处理起身/翻身`);
 
   const dir = dirOf(dx, dy);
-  // 和试玩一样：朝向不对时，第一下只转身，第二下才走。
-  if (tok.facing !== dir) {
+  // 线上自由移动不再拿一整步去换朝向：按方向就同时转身并尝试走一格。
+  // 走不过去时也先把脸转过去，让玩家知道按键收到了；否则没有立绘的棋子看起来完全没反应。
+  const refuse = (msg: string): MoveOutcome => {
+    if (tok.facing === dir) return fail(msg);
+    let face: MoveOutcome['token'] = undefined;
     update((d) => {
       const dm = d.maps.find((x) => x.id === mapId);
       const dt = dm?.tokens.find((x) => x.id === tok.id);
-      if (dt) dt.facing = dir;
+      if (!dt) return;
+      dt.facing = dir;
+      face = snapshot(dt);
     }, { history: false });
-    return { ok: true, msg: `转向${dir}`, kind: 'turn' };
-  }
+    return { ...fail(msg), ...(face ? { token: face } : {}) };
+  };
 
   const step = nextTokenStep(m, tok, dx, dy);
   const from = gridOf(step.a);
   const to = gridOf(step.b);
-  if (to.x < 0 || to.y < 0 || to.x >= m.width || to.y >= m.height) return fail('已经到地图边缘了');
+  if (to.x < 0 || to.y < 0 || to.x >= m.width || to.y >= m.height) return refuse('已经到地图边缘了');
 
   const floor = cellFloor(w, m, to.x, to.y);
-  if (floor === 'wall') return fail('前面走不通');
-  if (floor === 'gap') return fail('前面是坑；跳过去或掉下去要让主持人处理');
+  if (floor === 'wall') return refuse('前面走不通');
+  if (floor === 'gap') return refuse('前面是坑；跳过去或掉下去要让主持人处理');
   const drop = heightDiff(m, from, to);
-  if (Math.abs(drop) > 1e-9) return fail('有高低差；攀爬、跳下要让主持人处理');
+  if (Math.abs(drop) > 1e-9) return refuse('有高低差；攀爬、跳下要让主持人处理');
 
   // 人和人不能停在同一个格子上；characterPathClear 还会管墙、家具、地形和细格碰撞。
   if (m.tokens.some((t) => t.id !== tok.id && gridOf(tokenPosition(t)).x === to.x && gridOf(tokenPosition(t)).y === to.y)) {
-    return fail('那里已经有人了');
+    return refuse('那里已经有人了');
   }
-  if (!characterPathClear(w, m, step.a, step.b, tok.id)) return fail('人物、墙或家具挡住了路径');
+  if (!characterPathClear(w, m, step.a, step.b, tok.id)) return refuse('人物、墙或家具挡住了路径');
 
   let moved = false;
+  let movedToken: MoveOutcome['token'] = undefined;
   update((d) => {
     const dm = d.maps.find((x) => x.id === mapId);
     const dt = dm?.tokens.find((x) => x.id === tok.id);
@@ -89,6 +102,7 @@ export function liveMove(pcId: string, dx: number, dy: number): MoveOutcome {
     const eventFrom = gridOf(tokenPosition(dt));
     setTokenPosition(dm, dt, step.b);
     dt.facing = dir;
+    movedToken = snapshot(dt);
     appendEvent(d, newEvent(d, Date.now(), { kind: 'pc', id: pcId, name: dt.name },
       { name: '移动', source: '临场' },
       { deltas: [{ kind: 'moved', id: dt.pcId ?? dt.id, name: dt.name, from: eventFrom, to }] },
@@ -97,10 +111,9 @@ export function liveMove(pcId: string, dx: number, dy: number): MoveOutcome {
   }, { coalesce: `live-move:${tok.id}` });
   if (!moved) return fail('棋子不在了');
 
-  // 和试玩一样：走进触发区就播，范围里的线索自动浮现。
+  // checkEnterTriggers 在带团模式下已经会跑 autoReveal；这里不再重复扫一遍。
   checkEnterTriggers(mapId, tok.id, step.a.x, step.a.y);
-  autoReveal(mapId);
-  return { ok: true, msg: '', kind: 'move' };
+  return { ok: true, msg: '', kind: 'move', ...(movedToken ? { token: movedToken } : {}) };
 }
 
 // 主持端 App 会 import 这个模块；注册后 sync.onMove 才能走到正式带团分支。

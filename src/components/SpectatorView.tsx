@@ -6,6 +6,7 @@ import { ensureOnlinePlayer, onlinePlayerInfo, onOnlinePlayerClosed } from '../r
 import { listenAsPlayer, send, type SyncMsg } from '../runtime/sync';
 import { applyMediaIndex, mediaChanged, mediaIsRemote } from '../runtime/media';
 import { assetKeyOf, createAssetReceiver, isAssetMessage, type AssetReceiver } from '../runtime/assets';
+import { applyMoveTokens } from '../runtime/worldPatch';
 
 /**
  * 线上观众端：只读跟随某位角色的视野。
@@ -47,6 +48,8 @@ export function SpectatorView() {
         }
         // 线上房间：按存储名向主持端要贴图和物件媒体；远程素材由观众直接从 CDN 拉。
         if (onlineNow && assets.current) void assets.current.request((m.world.media ?? []).filter((mm) => !mediaIsRemote(mm)).map(assetKeyOf));
+      } else if (m.type === 'world-patch') {
+        setWorld((cur) => applyMoveTokens(cur, m.moves));
       } else if (m.type === 'clear') {
         assets.current?.reset(); applyMediaIndex(null);
         setWorld(null); setMedia(null); setViewing(null); setRoster([]);
