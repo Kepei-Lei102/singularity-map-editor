@@ -346,3 +346,13 @@ test('主站导入：生产 API 地址固定，角色卡列表有搜索框', asy
   assert.match(src, /aria-label="搜索角色卡"/);
   assert.match(src, /cards\.filter\(\(card\) =>/);
 });
+
+test('小队面板入口：主持台有顶栏按钮，玩家端图标带文字且有状态条按钮', async () => {
+  const app = await readFile(join(root, 'src/App.tsx'), 'utf8');
+  const player = await readFile(join(root, 'src/components/PlayerView.tsx'), 'utf8');
+  assert.match(app, />小队面板<\/button>/);
+  assert.match(app, /setDesk\(desk === 'squad' \? null : 'squad'\)/);
+  assert.match(app, /desk !== 'squad'[\s\S]{0,80}HostSquadPanel/);
+  assert.match(player, /player-dock-label[^\n]*小队/);
+  assert.match(player, /player-status-squad/);
+});

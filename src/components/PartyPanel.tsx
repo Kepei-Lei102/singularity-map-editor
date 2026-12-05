@@ -41,7 +41,7 @@ export function PartyPanel() {
   const [previewOpen, setPreviewOpen] = useState(false);
   return (
     <Section title="队伍" extra={<span className="inline">
-      <button className="small" onClick={() => setPreviewOpen(true)}>资料与技能</button>
+      <button className="small" onClick={() => setPreviewOpen(true)}>小队面板</button>
       <button className="small" onClick={() => setImportOpen(true)}>主站导入</button>
       <button className="small" title="追加空白角色" onClick={() => update((d) => {
         d.party.push({ id: uid(), name: '新角色', tags: [], color: COLORS[d.party.length % COLORS.length] });
