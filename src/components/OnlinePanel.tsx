@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { useWorld } from '../core/store';
+import { useUI, useWorld } from '../core/store';
+import { setLiveMoveEnabled, setLivePlayerPaused } from '../runtime/sync';
 import { closeOnlineHostRoom, createOnlineHostRoom, inviteOnlinePlayer, inviteOnlineSpectator, onOnlineHostClosed, onOnlinePeers, onlineHostInfo } from '../runtime/onlineRoom';
 
 /**
@@ -8,6 +9,7 @@ import { closeOnlineHostRoom, createOnlineHostRoom, inviteOnlinePlayer, inviteOn
  */
 export function OnlinePanel() {
   const world = useWorld();
+  const ui = useUI();
   const [roomId, setRoomId] = useState<string | null>(() => onlineHostInfo()?.roomId ?? null);
   const [link, setLink] = useState<{ pcId: string; name: string; url: string } | null>(null);
   const [watchLink, setWatchLink] = useState<string | null>(null);
@@ -78,6 +80,26 @@ export function OnlinePanel() {
         <div className="menu-ver">给每个角色发一张一次性邀请；玩家打开链接就进这个房间。
           链接里是这台机器的局域网地址——玩家要在同一个网络里（或用你的内网地址）才打得开。
           主持人刷新页面会关掉房间，先关房再刷新。</div>
+        <div className="inline">
+          <label>
+            <input type="checkbox" checked={ui.liveMove.enabled} onChange={(e) => setLiveMoveEnabled(e.target.checked)} />
+            {' '}允许玩家自己移动
+          </label>
+        </div>
+        <div className="menu-ver">自由走动，不限步数；走一格、转身和碰撞由主持人端裁决。
+          推箱、跳跃、攀爬、高低差和战斗回合仍由主持人处理。</div>
+        {ui.liveMove.enabled && world.party.length > 0 && <>
+          <div className="menu-ver">按角色暂停移动：</div>
+          <div className="move-pause-list">
+            {world.party.map((p) => (
+              <label key={p.id}>
+                <input type="checkbox" checked={ui.liveMove.paused.includes(p.id)}
+                  onChange={(e) => setLivePlayerPaused(p.id, e.target.checked)} />
+                {' '}{p.name}
+              </label>
+            ))}
+          </div>
+        </>}
         {(world.party.length ? world.party : []).map((p) => <button key={p.id} disabled={busy} onClick={() => invite(p.id, p.name)}>
           生成 {p.name} 的邀请链接
         </button>)}

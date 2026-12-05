@@ -3,10 +3,11 @@ import type { World } from '../core/types';
 import { say, utterancesFor } from '../rules/dialogue';
 import { currentPathwayOf, publicSkillsOf } from '../rules/skills';
 import { getRealWorld, getWorld, getUI, setUI, saveNow, worldContext, toast } from '../core/store';
+import { statusBlocksAction } from '../rules/combat';
 import { SESSION, rand, renewSession } from '../core/session';
 import { createLocalTransport } from './transportLocal';
 import { createSwitchTransport, type Transport } from './transport';
-import type { AssetBody, SyncBody, SyncMsg, TrialMoveSignal } from './messages';
+import type { AssetBody, MoveOutcome, SyncBody, SyncMsg, TrialMoveSignal } from './messages';
 import { ASSET_FLOW_IDLE_TIMEOUT_MS, ASSET_QUEUE_TIMEOUT_MS, serveAssetRequest, assetKeyOf, type ServeAssetOptions } from './assets';
 import { getRaw } from './media';
 import { ASSET_MAX_FLOWS, AssetSession } from './assetSessions';
@@ -334,7 +335,7 @@ export function selectTrialViewer(_pcId?: string) {
 
 onProjectReplaced(() => {
   // 换工程：主持端还等着的判定跨工程没有意义，先收掉；下面会给所有窗口发 clear。
-  setUI({ pendingJudgment: null, judgmentResult: null, pendingCode: null });
+  setUI({ pendingJudgment: null, judgmentResult: null, pendingCode: null, liveMove: { enabled: false, paused: [] } });
   for (const binding of playerBindingKeys()) {
     transport.sendToPeer(binding, { type: 'clear', __ts: 'ts-map', seq: rand(), from: SESSION, inst: INST, born: BORN });
     transport.dropPeer(binding);
@@ -392,7 +393,7 @@ export function send(body: SyncBody, to?: string) {
           setPlayerAssets(binding, projected, true);
           out = { type: 'world', world: projected, spectate: { roster: w.party.map((pc) => ({ id: pc.id, name: pc.name })), viewing: target } };
         } else {
-          const pw = { ...projected, pendingJudgment: pendingForPlayer(p.pcId, p.trialContext), pendingCode: codeForPlayer(p.pcId), combatNotice: combatNoticeFor(p.pcId), utterances: utterancesFor(p.pcId), trialFlags: trialFlagsFor(p.pcId) } as World;
+          const pw = { ...projected, pendingJudgment: pendingForPlayer(p.pcId, p.trialContext), pendingCode: codeForPlayer(p.pcId), combatNotice: combatNoticeFor(p.pcId), utterances: utterancesFor(p.pcId), trialFlags: trialFlagsFor(p.pcId), moveFlags: p.trialContext ? null : liveMoveFlagsFor(p.pcId) } as World;
           setPlayerAssets(binding, pw, !p.trialContext);
           out = { type: 'world', world: pw, focus: getUI().focus ?? null, cast: getUI().cast ?? null, you: p.pcId, skills: publicSkillsOf(w.party.find((pc) => pc.id === p.pcId)?.skills ?? []),
             pathway: currentPathwayOf(w.party.find((pc) => pc.id === p.pcId) ?? { skills: [] }),
@@ -711,31 +712,94 @@ function onSay(m: Extract<SyncMsg, { type: 'say' }>, ref: PeerRef): void {
 let trialMoveHandler: ((dx: number, dy: number) => TrialMoveSignal) | null = null;
 export function registerTrialMove(fn: (dx: number, dy: number) => TrialMoveSignal): void { trialMoveHandler = fn; }
 
+/** 正式带团的移动引擎由 liveMove.ts 注册；和试玩一样，用注册避开 sync ↔ 规则/动作的循环。 */
+let liveMoveHandler: ((pcId: string, dx: number, dy: number) => MoveOutcome) | null = null;
+export function registerLiveMove(fn: (pcId: string, dx: number, dy: number) => MoveOutcome): void { liveMoveHandler = fn; }
+
+export type LiveMoveFlags = NonNullable<World['moveFlags']>;
+
+/**
+ * 正式带团里这个角色现在能不能走一格。
+ * 这个判断同时给玩家载荷（moveFlags）和 onMove 的守卫用，两边不会各说一套。
+ */
+export function liveMoveFlagsFor(pcId: string): LiveMoveFlags {
+  const ui = getUI();
+  if (ui.trial) return { allowed: false, reason: '主持人正在试玩，先等结束' };
+  if (ui.mode !== 'run') return { allowed: false, reason: '现在不是带团模式' };
+  if (!ui.liveMove.enabled) return { allowed: false, reason: '主持人关闭了玩家移动' };
+  if (ui.liveMove.paused.includes(pcId)) return { allowed: false, reason: '主持人暂停了你的移动', paused: true };
+  if (ui.focus || ui.cast) return { allowed: false, reason: '现在请先看着，等这一步结算完再操作' };
+  if (ui.pendingJudgment?.subjectId === pcId) return { allowed: false, reason: '先掷完这次判定' };
+  if (ui.pendingCode?.pcId === pcId) return { allowed: false, reason: '先输入密码' };
+  const w = getRealWorld();
+  const m = w.maps.find((x) => x.id === w.playerMapId);
+  if (!m) return { allowed: false, reason: '当前没有玩家地图' };
+  const tokens = m.tokens.filter((t) => t.pcId === pcId);
+  if (!tokens.length) return { allowed: false, reason: '你的棋子不在当前地图上' };
+  if (tokens.length > 1) return { allowed: false, reason: '你在当前地图上有多个棋子，请让主持人指定' };
+  const t = tokens[0];
+  if (t.corpse) return { allowed: false, reason: '你已经是一具尸体，不能自己移动' };
+  if (t.down) return { allowed: false, reason: '你处于昏厥，不能自己移动' };
+  if (statusBlocksAction(t.status)) return { allowed: false, reason: `你处于「${t.status?.label ?? '状态'}」，不能自己移动` };
+  if (t.stance === '躺' || t.stance === '趴') return { allowed: false, reason: `你正${t.stance}着，先让主持人处理起身/翻身` };
+  return { allowed: true };
+}
+
+/** 线上房间开关：允许/禁止玩家自己移动。开关一变就立刻推一份 world，玩家端的按键提示跟着变。 */
+export function setLiveMoveEnabled(enabled: boolean): void {
+  const cur = getUI().liveMove;
+  setUI({ liveMove: { ...cur, enabled } });
+  send({ type: 'world', world: getWorld() });
+}
+
+/** 按角色暂停/恢复移动。按 pcId 记，重连后同一角色仍然保持暂停。 */
+export function setLivePlayerPaused(pcId: string, paused: boolean): void {
+  const cur = getUI().liveMove;
+  const next = paused ? [...cur.paused.filter((x) => x !== pcId), pcId] : cur.paused.filter((x) => x !== pcId);
+  setUI({ liveMove: { ...cur, paused: next } });
+  send({ type: 'world', world: getWorld() });
+}
+
+/** 关房/换工程时把正式移动权限收干净，别把上一场的开关带到下一场。 */
+export function resetLiveMove(): void {
+  setUI({ liveMove: { enabled: false, paused: [] } });
+}
+
 function replyMove(binding: string, ok: boolean, msg: string, kind: TrialMoveSignal): void {
   transport.sendToPeer(binding, { type: 'move-result', ok, msg, kind, __ts: 'ts-map', seq: rand(), from: SESSION, inst: INST, born: BORN });
 }
 
 /**
  * 玩家窗口按了方向键。
- * 身份用主持人这边的绑定反查，不信玩家自报；不是他的回合一概不认。
+ * 身份用主持人这边的绑定反查，不信玩家自报；观众不认。
+ * 试玩里只认当前玩家；正式带团里按角色自己的移动权限走，默认非战斗、不限步数。
  */
 export function onMove(m: Extract<SyncMsg, { type: 'move' }>, ref: PeerRef): void {
   const binding = bindingOf(ref);
   if (!binding) return;
   const entry = playerEntry(binding);
-  if (!entry || isSpectatorBinding(entry) || !trialMoveHandler) return;
+  if (!entry || isSpectatorBinding(entry)) return;
   if (!Number.isInteger(m.dx) || !Number.isInteger(m.dy)) return;
   if (Math.abs(m.dx) + Math.abs(m.dy) !== 1) return; // 只认一格一步
   const t = getUI().trial;
-  if (!t) return;
-  const pl = t.players[t.current];
-  if (!pl || pl.pcId !== entry.pcId) return replyMove(binding, false, '现在不是你的回合', 'failed');
-  if (pl.paused) return replyMove(binding, false, '见证者暂停了你的操作', 'failed');
-  const outcome = trialMoveHandler(m.dx, m.dy);
-  const msg = getUI().trial?.msg ?? '';
-  // 转身、起跳确认、跳过去成功都不是失败；只有 failed 才弹红条。
-  const ok = outcome === 'turn' || outcome === 'move' || outcome === 'prompt';
-  replyMove(binding, ok, msg, outcome);
+  if (t) {
+    if (!trialMoveHandler) return;
+    const pl = t.players[t.current];
+    if (!pl || pl.pcId !== entry.pcId) return replyMove(binding, false, '现在不是你的回合', 'failed');
+    if (pl.paused) return replyMove(binding, false, '见证者暂停了你的操作', 'failed');
+    const outcome = trialMoveHandler(m.dx, m.dy);
+    const msg = getUI().trial?.msg ?? '';
+    // 转身、起跳确认、跳过去成功都不是失败；只有 failed 才弹红条。
+    const ok = outcome === 'turn' || outcome === 'move' || outcome === 'prompt';
+    replyMove(binding, ok, msg, outcome);
+    return;
+  }
+  // 正式带团：玩家只能动自己的棋子；能不能动统一由 liveMoveFlagsFor 判断。
+  const flags = liveMoveFlagsFor(entry.pcId);
+  if (!flags.allowed) return replyMove(binding, false, flags.reason ?? '现在不能移动', 'failed');
+  if (!liveMoveHandler) return replyMove(binding, false, '移动功能还没加载', 'failed');
+  const outcome = liveMoveHandler(entry.pcId, m.dx, m.dy);
+  replyMove(binding, outcome.ok, outcome.msg, outcome.kind);
 }
 
 export function onJudgeRoll(m: Extract<SyncMsg, { type: 'judge-roll' }>, ref: PeerRef): void {

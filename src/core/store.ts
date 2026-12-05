@@ -557,6 +557,11 @@ export interface UIState {
     markText: string;
     markMode: boolean; // 放标记状态：G 键或按钮进入，点一下地图放下
   } | null; // 试玩
+  /**
+   * 正式线上房间的玩家自由移动开关（只在本机主持端的内存里，不随工程保存）。
+   * paused 按角色 pcId 记：重连后同一角色仍然保持暂停，不会因为 peer.joined 重新登记而丢掉。
+   */
+  liveMove: { enabled: boolean; paused: string[] };
   /** 开出来等玩家掷的判定；同一时间只开一个。 */
   pendingJudgment: PendingJudgment | null;
   /** 开出来等玩家输密码的电子锁；同一时间只开一个。 */
@@ -606,6 +611,7 @@ let ui: UIState = {
   groupId: null,
   views: {},
   pendingConn: null,
+  liveMove: { enabled: false, paused: [] },
   pendingJudgment: null,
   pendingCode: null,
   pendingGap: null,

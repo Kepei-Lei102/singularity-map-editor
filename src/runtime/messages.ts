@@ -3,6 +3,9 @@ import type { CodeRequest, PendingJudgment, World, Focus, SkillCast, PublicSkill
 
 export type TrialMoveSignal = 'turn' | 'move' | 'prompt' | 'failed';
 
+/** 主持人端执行一步移动后的统一回执；试玩和正式带团都走这一种。 */
+export type MoveOutcome = { ok: boolean; msg: string; kind: TrialMoveSignal };
+
 export type AssetFailReason = 'missing' | 'forbidden' | 'too-large' | 'read-failed';
 /** 线上房间按需搬媒体：请求只带存储名，分块走现有 relay，服务器不解析。 */
 export type AssetBody =
