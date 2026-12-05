@@ -727,3 +727,94 @@ label.check.off { opacity: 0.45; }
 }
 
 .pf-lib-note { flex: 1 1 100%; font-size: 11px; color: var(--muted); line-height: 1.45; }
+
+/* 队伍面板的记账：余额、流水、创伤。 */
+.pc-ledger { margin-top: 8px; }
+.pc-ledger .inline { flex-wrap: wrap; }
+.pc-ledger > .sub-title { flex-wrap: wrap; }
+.pc-ledger .ledger-row { flex-wrap: wrap; }
+.ledger-row { display: flex; align-items: flex-start; gap: 8px; padding: 4px 0; border-top: 1px dashed var(--line); }
+.ledger-entry-text { flex: 1; min-width: 0; line-height: 1.5; }
+.credit-plus { color: var(--ok); font-weight: 600; }
+.credit-minus { color: var(--danger); font-weight: 600; }
+.ledger-reason-input { width: 150px !important; }
+.pc-ledger > .sub-title { display: flex; align-items: center; gap: 6px; }
+
+/* 玩家端的账本入口和抽屉：不抢地图，只在底栏放一个紧凑 chip。 */
+.player-status-ledger {
+  display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px;
+  border: 1px solid #3a3a44; background: rgba(15, 15, 20, 0.55); color: var(--muted);
+  font-size: 12px; cursor: pointer;
+}
+.player-status-ledger.on { border-color: var(--accent); color: var(--accent); }
+.player-status-credit-label { color: var(--muted); font-size: 11px; }
+.player-status-credit { color: var(--accent); font-variant-numeric: tabular-nums; }
+.player-status-credit.debt { color: var(--danger); }
+.player-status-trauma { color: var(--danger); font-size: 11px; border-left: 1px solid #3a3a44; padding-left: 6px; }
+.player-skill-me { font-size: 12px; }
+.player-skill.short { opacity: 0.82; }
+
+.player-ledger { display: flex; flex-direction: column; gap: 8px; }
+.player-ledger-summary {
+  display: flex; align-items: center; gap: 10px; padding: 6px 0 8px;
+  border-bottom: 1px solid #2a2a33;
+}
+.player-ledger-summary b { font-size: 18px; color: var(--accent); font-variant-numeric: tabular-nums; }
+.player-ledger-summary b.debt { color: var(--danger); }
+.player-trauma-count { font-size: 12px; color: var(--muted); }
+.player-trauma-count.active { color: var(--danger); }
+.player-ledger-section { border-top: 1px solid #2a2a33; padding-top: 6px; }
+.player-ledger-section h4 { margin: 2px 0 6px; font-size: 12px; font-weight: 600; color: #9aa0b4; }
+.player-roster-row { display: flex; align-items: center; gap: 6px; padding: 4px 0; font-size: 13px; }
+.player-roster-row.me { color: var(--accent); }
+.player-roster-vitals { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.player-ledger-row { font-size: 13px; }
+.player-ledger-balance-after { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.player-trauma { padding: 6px 0; border-top: 1px dashed var(--line); }
+.player-trauma-head { display: flex; align-items: center; gap: 8px; }
+.player-trauma-status {
+  font-size: 11px; padding: 1px 6px; border-radius: 10px; border: 1px solid var(--line);
+  color: var(--muted); white-space: nowrap;
+}
+.player-trauma-status.active { color: var(--danger); border-color: var(--danger); }
+.player-trauma-status.healed { color: var(--ok); border-color: var(--ok); }
+.player-trauma-history summary { cursor: pointer; color: var(--muted); font-size: 12px; margin-top: 4px; }
+.player-ledger-event { padding: 6px 0; border-top: 1px dashed var(--line); font-size: 13px; }
+.player-ledger-event-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.player-ledger-event-reason { margin-top: 3px; line-height: 1.5; }
+.player-ledger-action { font-size: 11px; color: var(--accent2); }
+.player-ledger-session { margin-bottom: 4px; }
+
+@media (max-width: 480px) {
+  .player-status { gap: 4px; padding: 0 8px; }
+  .player-status-avatar { width: 24px; height: 24px; }
+  .player-status-name { max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .player-status-hp { gap: 5px; }
+  .player-status-hp .bar { width: 44px; }
+  .player-status-hp b { font-size: 12px; }
+  .player-status-me { font-size: 11px; }
+  .player-status-credit-label { display: none; }
+  .player-status-ledger { padding: 2px 6px; gap: 4px; }
+  .player-status-trauma { display: none; }
+  .player-nums { font-size: 11px; padding: 2px 5px; }
+  .player-dock { gap: 6px; right: 10px; top: 10px; }
+  .player-dock-btn { width: 36px; height: 36px; font-size: 15px; }
+}
+
+@media (max-width: 380px) {
+  .player-status-name { max-width: 44px; }
+  .player-status-hp .bar { display: none; }
+}
+
+/* 主站导入弹窗 */
+.sg-import { width: min(640px, 94vw); }
+.sg-cards { display: flex; flex-direction: column; gap: 4px; max-height: 45vh; overflow: auto; }
+.sg-card {
+  display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+  border: 1px solid var(--line); border-radius: 7px; background: var(--panel2);
+  cursor: pointer;
+}
+.sg-card.used { opacity: .55; cursor: default; }
+.sg-card input { flex: none; }
+.sg-card-name { font-weight: 600; }
+.danger-text { color: var(--danger); font-size: 12px; line-height: 1.5; }

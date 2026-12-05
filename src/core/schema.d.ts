@@ -3,6 +3,8 @@ export function checkArchitecture(map: GameMap): void;
 export function checkRoomObjects(map: GameMap, snapshots: RoomObjectSnapshot[]): void;
 export const MAX_SIDE: number;
 export const MAX_COORD: number;
+/** 信用点/账本整数的上下限（±9007199254740991）。 */
+export const MAX_CREDITS: number;
 export function safeId(id: unknown): boolean;
 /** 检查整份工程，有问题就抛出一句能看懂的错误。 */
 export function checkWorld(w: unknown, migrated?: boolean): asserts w is World;

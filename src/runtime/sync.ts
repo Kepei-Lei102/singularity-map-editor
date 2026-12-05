@@ -2,6 +2,7 @@ import { playerWindowBase, isPlayerEntry } from '../core/deployment';
 import type { World } from '../core/types';
 import { say, utterancesFor } from '../rules/dialogue';
 import { currentPathwayOf, publicSkillsOf } from '../rules/skills';
+import { playerLedgerOf } from '../rules/playerLedger';
 import { getRealWorld, getWorld, getUI, setUI, saveNow, worldContext, toast } from '../core/store';
 import { statusBlocksAction } from '../rules/combat';
 import { SESSION, rand, renewSession } from '../core/session';
@@ -406,7 +407,9 @@ export function send(body: SyncBody, to?: string) {
       let out: SyncBody;
       if (!valid) out = { type: 'clear' };
       else if (body.type === 'world') {
-        const projected = playerWorld(w, mapId, target!);
+        // 观众和试玩窗口只拿公开投影；只有正式玩家本人拿自己的余额/创伤和账本。
+        const privateView = !spectator && !p.trialContext;
+        const projected = playerWorld(w, mapId, target!, { private: privateView });
         if (spectator) {
           // 只发画面 + 可跟随名单；判定、密码、说话、技能同意等一概不给观众。
           setPlayerAssets(binding, projected, true);
@@ -416,7 +419,8 @@ export function send(body: SyncBody, to?: string) {
           setPlayerAssets(binding, pw, !p.trialContext);
           out = { type: 'world', world: pw, focus: getUI().focus ?? null, cast: getUI().cast ?? null, you: p.pcId, skills: publicSkillsOf(w.party.find((pc) => pc.id === p.pcId)?.skills ?? []),
             pathway: currentPathwayOf(w.party.find((pc) => pc.id === p.pcId) ?? { skills: [] }),
-            avatar: w.party.find((pc) => pc.id === p.pcId)?.avatar ?? null };
+            avatar: w.party.find((pc) => pc.id === p.pcId)?.avatar ?? null,
+            ...(privateView ? { ledger: playerLedgerOf(w, p.pcId) } : {}) };
         }
       } else out = body;
       transport.sendToPeer(binding, msg(out));

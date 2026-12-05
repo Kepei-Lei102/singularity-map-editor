@@ -8,6 +8,8 @@ import { ATTRS, hpOf, hpMaxOf } from '../rules/combat';
 import { uid } from '../core/util';
 import { Num, Row, Section, Txt } from './fields';
 import { SkillTreeEditor } from './SkillTreeEditor';
+import { PcLedger, SessionBar } from './Ledger';
+import { SingularityImport } from './SingularityImport';
 
 const COLORS = ['#e07a5f', '#81b29a', '#f2cc8f', '#3d85c6', '#b07cc6', '#e0a458'];
 
@@ -34,12 +36,15 @@ function TagInput({ tags, onChange }: { tags: string[]; onChange: (t: string[]) 
 
 export function PartyPanel() {
   const w = useWorld();
+  const [importOpen, setImportOpen] = useState(false);
   return (
-    <Section title="队伍" extra={
-      <button className="small" onClick={() => update((d) => {
+    <Section title="队伍" extra={<span className="inline">
+      <button className="small" onClick={() => setImportOpen(true)}>主站导入</button>
+      <button className="small" title="追加空白角色" onClick={() => update((d) => {
         d.party.push({ id: uid(), name: '新角色', tags: [], color: COLORS[d.party.length % COLORS.length] });
       })}>＋</button>
-    }>
+    </span>}>
+      <SessionBar />
       <Row label="视野模式"><select value={w.visionMode} onChange={e => setVisionMode(e.target.value as typeof w.visionMode)}>
         <option value="shared">全队共享</option><option value="individual">各自独立</option><option value="grouped">按组共享</option>
       </select></Row>
@@ -54,6 +59,7 @@ export function PartyPanel() {
           <div className="inline">
             <input type="color" value={p.color} onChange={(e) => update((d) => { d.party.find((x) => x.id === p.id)!.color = e.target.value; }, { coalesce: 'pc' + p.id })} />
             <Txt value={p.name} onChange={(v) => update((d) => { d.party.find((x) => x.id === p.id)!.name = v; }, { coalesce: 'pn' + p.id })} />
+            <span className={`badge ${(p.credits ?? 0) < 0 ? 'warn' : ''}`} title="信用点余额">{p.credits ?? 0} 信用点</span>
             <button className="danger small" onClick={() => update((d) => { d.party = d.party.filter((x) => x.id !== p.id); })}>×</button>
           </div>
           <Row label="视野归属"><select value={p.visionGroupId === null ? 'individual' : p.visionGroupId ?? ''} onChange={e => setVisionGroup(p.id, e.target.value === 'individual' ? null : e.target.value || undefined)}>
@@ -113,10 +119,12 @@ export function PartyPanel() {
             <div className="hint">HP 上限默认按「0.4 魅 + 0.3 力 + 0.2 敏 + 0.1 志」的区值算（规则书）；填了 HP 上限就按你填的。攻击扣血只改当前 HP。</div>
             <div className="hint">勾了「携带锐器」，战斗里攻击时才能勾「锐器」。钝器把人打倒是<b>昏厥</b>（战斗结束自动醒），锐器打倒是<b>濒死</b>（3 回合内要救治）。</div>
           </details>
+          <PcLedger pc={p} />
           <div className="hint">只能发动「当前途径」下的技能；换途径多付 1 ME。</div>
           <SkillTreeEditor pc={p} />
         </div>
       ))}
+      {importOpen && <SingularityImport onClose={() => setImportOpen(false)} />}
     </Section>
   );
 }

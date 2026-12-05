@@ -1,5 +1,5 @@
 // 主持端 ↔ 玩家端的业务消息形状。传输层只搬它，不解释它。
-import type { CodeRequest, PendingJudgment, World, Focus, SkillCast, PublicSkill, Token } from '../core/types';
+import type { CodeRequest, PendingJudgment, PlayerLedger, World, Focus, SkillCast, PublicSkill, Token } from '../core/types';
 
 export type TrialMoveSignal = 'turn' | 'move' | 'prompt' | 'failed';
 
@@ -26,7 +26,7 @@ export type SpectateInfo = {
 };
 
 export type SyncBody =
-  | { type: 'world'; world: World; focus?: Focus | null; cast?: SkillCast | null; you?: string; skills?: PublicSkill[]; pathway?: string | null; avatar?: string | null; spectate?: SpectateInfo }
+  | { type: 'world'; world: World; focus?: Focus | null; cast?: SkillCast | null; you?: string; skills?: PublicSkill[]; pathway?: string | null; avatar?: string | null; ledger?: PlayerLedger; spectate?: SpectateInfo }
   | { type: 'world-patch'; moves: MoveToken[] } // 主持端→已收到完整 world 的玩家：只改棋子位置/朝向，迷雾稍后由完整 world 补齐
   | { type: 'spectate'; pcId: string } // 观众→主持：切换跟随角色
   | { type: 'skill-decision'; castId: string; ok: boolean } // 玩家窗口回传：同不同意发动
