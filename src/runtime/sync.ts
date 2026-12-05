@@ -7,7 +7,7 @@ import { statusBlocksAction } from '../rules/combat';
 import { SESSION, rand, renewSession } from '../core/session';
 import { createLocalTransport } from './transportLocal';
 import { createSwitchTransport, type Transport } from './transport';
-import type { AssetBody, MoveOutcome, SyncBody, SyncMsg, TrialMoveSignal } from './messages';
+import type { AssetBody, MoveOutcome, MoveToken, SyncBody, SyncMsg, TrialMoveSignal } from './messages';
 import { ASSET_FLOW_IDLE_TIMEOUT_MS, ASSET_QUEUE_TIMEOUT_MS, serveAssetRequest, assetKeyOf, type ServeAssetOptions } from './assets';
 import { getRaw } from './media';
 import { ASSET_MAX_FLOWS, AssetSession } from './assetSessions';
@@ -33,6 +33,16 @@ const transport = createSwitchTransport(createLocalTransport(isPlayerEntry() ? '
 // 每个玩家窗口只允许拉它自己那份 world 里用到的媒体存储名；请求别的一律 forbidden。
 // 世界一推就换一份，玩家换视角/换图后旧 key 也跟着收走。
 const assetAllow = new Map<string, Map<string, { mime: string; size: number }>>();
+/** 上一次真正发出去的世界；连续移动时用它判断这次是不是只改了棋子。 */
+let lastBroadcastWorld: World | null = null;
+/** 每个 binding 最近收到的完整投影里有哪些棋子可见；发 world-patch 前用它筛人，不用留整份地图。 */
+const projectedTokens = new Map<string, { viewId: string | undefined; ids: Set<string> }>();
+/** 按住方向键时也不要超过这个频率；玩家端本身约 9 次/秒。 */
+const MOVE_RATE_MAX = 12;
+const MOVE_RATE_WINDOW_MS = 1000;
+const moveRates = new Map<string, { windowStart: number; count: number }>();
+/** 移动补丁发完后，定期补一份完整 world，把迷雾、记忆、其他角色和线索补齐。 */
+const MOVE_SETTLE_MS = 200;
 /** 正在广播的媒体；只在这个 binding 的 world 之外额外允许这一个 key。 */
 let broadcastAsset: { key: string; mime: string; size: number } | null = null;
 /** 每条绑定的在途 asset 账本；重连/清空换新实例，旧 serve 还不到新账上。 */
@@ -264,6 +274,9 @@ export function resetPlayerBindings(): void {
     transport.dropPeer(binding);
   }
   clearPlayerBindings();
+  projectedTokens.clear();
+  moveRates.clear();
+  lastBroadcastWorld = null;
   assetBindingNames.clear();
   broadcastAsset = null;
   assetAllow.clear();
@@ -278,6 +291,8 @@ export function resetPlayerBindings(): void {
 export function registerOnlinePlayer(binding: string, pcId: string, spectator = false): void {
   if (!binding || (!spectator && !pcId)) return;
   if (spectator) bindSpectator(binding, pcId); else bindPlayer(binding, pcId);
+  projectedTokens.delete(binding);
+  moveRates.delete(binding);
   assetAllow.delete(binding); clearAssetRequestQueues(binding);
   assetSessions.set(binding, AssetSession.fresh());
   assetRequestLog.delete(binding); assetFlows.delete(binding);
@@ -335,6 +350,9 @@ export function selectTrialViewer(_pcId?: string) {
 
 onProjectReplaced(() => {
   // 换工程：主持端还等着的判定跨工程没有意义，先收掉；下面会给所有窗口发 clear。
+  resetBroadcastWorld();
+  projectedTokens.clear();
+  moveRates.clear();
   setUI({ pendingJudgment: null, judgmentResult: null, pendingCode: null, liveMove: { enabled: false, paused: [] } });
   for (const binding of playerBindingKeys()) {
     transport.sendToPeer(binding, { type: 'clear', __ts: 'ts-map', seq: rand(), from: SESSION, inst: INST, born: BORN });
@@ -354,6 +372,7 @@ export function send(body: SyncBody, to?: string) {
   if (body.type === 'play' && getUI().trial) return;
   const msg = (out: SyncBody): SyncMsg => ({ ...out, __ts: 'ts-map', seq: rand(), from: SESSION, inst: INST, born: BORN, ...(to ? { to } : {}) });
   if (body.type === 'world' || body.type === 'play' || body.type === 'stop' || body.type === 'clear') {
+    if (body.type === 'world') lastBroadcastWorld = body.world;
     if (body.type === 'play') {
       // 远程素材直接走 CDN，不占主持端的分块 allow。
       broadcastAsset = body.url ? null : { key: body.mediaId, mime: body.mime, size: 0 };
@@ -401,6 +420,12 @@ export function send(body: SyncBody, to?: string) {
         }
       } else out = body;
       transport.sendToPeer(binding, msg(out));
+      if (out.type === 'world') {
+        projectedTokens.set(binding, {
+          viewId: out.world.viewerId,
+          ids: new Set(out.world.maps.flatMap((m) => m.tokens.map((t) => t.id))),
+        });
+      } else if (out.type === 'clear') projectedTokens.delete(binding);
       // 观众只是暂时没目标（比如队伍清空）时不踢掉；工程变了或玩家角色没了才清。
       if (!valid && (!contextOk || (!spectator && !targetOk))) { unbindPlayer(binding); dropPlayerAssets(binding); transport.dropPeer(binding); }
     }
@@ -467,7 +492,12 @@ function refreshPlayerAssets(): void {
     setPlayerAssets(binding, playerWorld(w, w.playerMapId, viewId), true);
   }
 }
-function dropPlayerAssets(binding: string): void { clearAssetRequestQueues(binding); assetAllow.delete(binding); assetSessions.delete(binding); assetRequestLog.delete(binding); assetFlows.delete(binding); assetBindingNames.delete(binding); stopAssetRateTickIfIdle(); refreshAssetTransferStats(); }
+function dropPlayerAssets(binding: string): void {
+  clearAssetRequestQueues(binding);
+  projectedTokens.delete(binding);
+  moveRates.delete(binding);
+  assetAllow.delete(binding); assetSessions.delete(binding); assetRequestLog.delete(binding); assetFlows.delete(binding); assetBindingNames.delete(binding); stopAssetRateTickIfIdle(); refreshAssetTransferStats();
+}
 
 function assetMsg(binding: string, body: AssetBody): boolean {
   return transport.sendToPeer(binding, { ...body, __ts: 'ts-map', seq: rand(), from: SESSION, inst: INST, born: BORN });
@@ -762,11 +792,33 @@ export function setLivePlayerPaused(pcId: string, paused: boolean): void {
 
 /** 关房/换工程时把正式移动权限收干净，别把上一场的开关带到下一场。 */
 export function resetLiveMove(): void {
+  moveRates.clear();
   setUI({ liveMove: { enabled: false, paused: [] } });
 }
 
-function replyMove(binding: string, ok: boolean, msg: string, kind: TrialMoveSignal): void {
-  transport.sendToPeer(binding, { type: 'move-result', ok, msg, kind, __ts: 'ts-map', seq: rand(), from: SESSION, inst: INST, born: BORN });
+function replyMove(
+  binding: string, ok: boolean, msg: string, kind: TrialMoveSignal,
+  extra: { id?: string; token?: MoveOutcome['token'] } = {},
+): void {
+  transport.sendToPeer(binding, {
+    type: 'move-result', ok, msg, kind,
+    ...(extra.id ? { id: extra.id } : {}),
+    ...(extra.token ? { token: extra.token } : {}),
+    __ts: 'ts-map', seq: rand(), from: SESSION, inst: INST, born: BORN,
+  });
+}
+
+/** 每个绑定每秒最多接这么多步；玩家端按住约 9 步/秒，留一点余量。 */
+function allowMove(binding: string): boolean {
+  const now = Date.now();
+  const cur = moveRates.get(binding);
+  if (!cur || now - cur.windowStart >= MOVE_RATE_WINDOW_MS) {
+    moveRates.set(binding, { windowStart: now, count: 1 });
+    return true;
+  }
+  if (cur.count >= MOVE_RATE_MAX) return false;
+  cur.count++;
+  return true;
 }
 
 /**
@@ -781,25 +833,27 @@ export function onMove(m: Extract<SyncMsg, { type: 'move' }>, ref: PeerRef): voi
   if (!entry || isSpectatorBinding(entry)) return;
   if (!Number.isInteger(m.dx) || !Number.isInteger(m.dy)) return;
   if (Math.abs(m.dx) + Math.abs(m.dy) !== 1) return; // 只认一格一步
+  const id = typeof m.id === 'string' ? m.id : undefined;
+  if (!allowMove(binding)) return replyMove(binding, false, '操作太快，稍等一下', 'failed', { id });
   const t = getUI().trial;
   if (t) {
     if (!trialMoveHandler) return;
     const pl = t.players[t.current];
-    if (!pl || pl.pcId !== entry.pcId) return replyMove(binding, false, '现在不是你的回合', 'failed');
-    if (pl.paused) return replyMove(binding, false, '见证者暂停了你的操作', 'failed');
+    if (!pl || pl.pcId !== entry.pcId) return replyMove(binding, false, '现在不是你的回合', 'failed', { id });
+    if (pl.paused) return replyMove(binding, false, '见证者暂停了你的操作', 'failed', { id });
     const outcome = trialMoveHandler(m.dx, m.dy);
     const msg = getUI().trial?.msg ?? '';
     // 转身、起跳确认、跳过去成功都不是失败；只有 failed 才弹红条。
     const ok = outcome === 'turn' || outcome === 'move' || outcome === 'prompt';
-    replyMove(binding, ok, msg, outcome);
+    replyMove(binding, ok, msg, outcome, { id });
     return;
   }
   // 正式带团：玩家只能动自己的棋子；能不能动统一由 liveMoveFlagsFor 判断。
   const flags = liveMoveFlagsFor(entry.pcId);
-  if (!flags.allowed) return replyMove(binding, false, flags.reason ?? '现在不能移动', 'failed');
-  if (!liveMoveHandler) return replyMove(binding, false, '移动功能还没加载', 'failed');
+  if (!flags.allowed) return replyMove(binding, false, flags.reason ?? '现在不能移动', 'failed', { id });
+  if (!liveMoveHandler) return replyMove(binding, false, '移动功能还没加载', 'failed', { id });
   const outcome = liveMoveHandler(entry.pcId, m.dx, m.dy);
-  replyMove(binding, outcome.ok, outcome.msg, outcome.kind);
+  replyMove(binding, outcome.ok, outcome.msg, outcome.kind, { id, token: outcome.token });
 }
 
 export function onJudgeRoll(m: Extract<SyncMsg, { type: 'judge-roll' }>, ref: PeerRef): void {
@@ -941,7 +995,7 @@ export function listenAsPlayer(fn: (m: SyncMsg) => void, opts: PlayerListenOptio
   const QUIET = 5000;
   if (!binding) return () => {};
   const off = transport.onMessage((m, meta) => {
-    if (m.type !== 'world' && m.type !== 'play' && m.type !== 'stop' && m.type !== 'clear' && m.type !== 'alive' && m.type !== 'judge-request' && m.type !== 'judge-cancel' && m.type !== 'code-request' && m.type !== 'code-result' && m.type !== 'move-result' && m.type !== 'asset-start' && m.type !== 'asset-chunk' && m.type !== 'asset-end' && m.type !== 'asset-fail') return;
+    if (m.type !== 'world' && m.type !== 'world-patch' && m.type !== 'play' && m.type !== 'stop' && m.type !== 'clear' && m.type !== 'alive' && m.type !== 'judge-request' && m.type !== 'judge-cancel' && m.type !== 'code-request' && m.type !== 'code-result' && m.type !== 'move-result' && m.type !== 'asset-start' && m.type !== 'asset-chunk' && m.type !== 'asset-end' && m.type !== 'asset-fail') return;
     if (m.type !== 'alive' && meta.from !== 'host') return;
     // 线上第一份 world 到了才知道主持人的 SESSION；本地 URL 里已经钉死。
     if (bound && m.from !== bound) return;
@@ -968,7 +1022,152 @@ export function pushFocus() {
 }
 
 let timer: number | undefined;
+/** 连续移动时攒着的最新世界；广播按固定间隔发，不能每来一次更新就把 60ms 往后推。 */
+let pendingWorld: World | null = null;
+let lastBroadcastAt = 0;
+/** 50ms 一帧，既不会把每步都推一遍，也不会在连续按键时永远发不出去。 */
+const BROADCAST_MIN_GAP_MS = 50;
+let settleTimer: number | undefined;
+let settleWorld: World | null = null;
+
+/** 把棋子最后一帧的位置/朝向贴到玩家已有的 world 上；只给看得见这枚棋子的人。 */
+function sendMovePatch(w: World, moves: MoveToken[]): void {
+  for (const [binding, p] of playerEntries()) {
+    if (p.trialContext || !transport.hasPeer(binding)) continue;
+    const spectator = isSpectatorBinding(p);
+    const target = spectator ? viewerPcIdOf(p) : p.pcId;
+    if (!target) continue;
+    const projected = projectedTokens.get(binding);
+    if (!projected) continue;
+    // 投影里的棋子是已经按这个人的视野筛过的；以前看不见的人这次也不发。
+    if (projected.viewId && projected.viewId !== target) continue;
+    const visible = moves.filter((mv) => projected.ids.has(mv.id));
+    if (!visible.length) continue;
+    transport.sendToPeer(binding, {
+      type: 'world-patch', moves: visible,
+      __ts: 'ts-map', seq: rand(), from: SESSION, inst: INST, born: BORN,
+    });
+  }
+}
+
+const MOVE_TOKEN_FIELDS = new Set(['x', 'y', 'subcell', 'facing']);
+const sameRef = (a: unknown, b: unknown) => Object.is(a, b);
+
+/** 地图上除了迷雾/记忆以外，玩家看得到的内容有没有变。 */
+function mapStructureSame(a: World['maps'][number], b: World['maps'][number]): boolean {
+  if (a.id !== b.id || a.name !== b.name || a.layer !== b.layer || a.floor !== b.floor
+    || a.width !== b.width || a.height !== b.height || a.cellCm !== b.cellCm) return false;
+  const refs = [
+    a.wallSkin, a.cells, a.fineCells, a.d100, a.heights, a.rooms, a.roomCells,
+    a.objects, a.materialCells, a.fineMaterials, a.groups, a.architecture,
+    a.architectureFragments, a.slidingPuzzles, a.autoFog, a.spawn,
+  ] as const;
+  const other = [
+    b.wallSkin, b.cells, b.fineCells, b.d100, b.heights, b.rooms, b.roomCells,
+    b.objects, b.materialCells, b.fineMaterials, b.groups, b.architecture,
+    b.architectureFragments, b.slidingPuzzles, b.autoFog, b.spawn,
+  ] as const;
+  return refs.every((v, i) => sameRef(v, other[i]));
+}
+
+const moveSnapshot = (t: World['maps'][number]['tokens'][number]): MoveToken => ({
+  id: t.id, x: t.x, y: t.y,
+  ...(t.subcell ? { subcell: { x: t.subcell.x, y: t.subcell.y } } : {}),
+  ...(t.facing ? { facing: t.facing } : {}),
+});
+
+/**
+ * 这次变化能不能只用 world-patch 表达。
+ * 只允许棋子位置/朝向变；地形、物件、队伍、判定、观众名单等任何结构变化都返回 null，走完整 world。
+ */
+function movePatchOf(prev: World | null, next: World): MoveToken[] | null {
+  if (!prev || getUI().trial) return null;
+  if (prev.version !== next.version || prev.name !== next.name || prev.playerMapId !== next.playerMapId
+    || prev.visionMode !== next.visionMode || prev.session !== next.session
+    || !sameRef(prev.terrains, next.terrains) || !sameRef(prev.materials, next.materials)
+    || !sameRef(prev.party, next.party) || !sameRef(prev.connections, next.connections)
+    || !sameRef(prev.marks, next.marks) || !sameRef(prev.media, next.media)
+    || !sameRef(prev.judgments, next.judgments) || !sameRef(prev.visionGroups, next.visionGroups)) return null;
+  if (prev.maps.length !== next.maps.length) return null;
+  const moves: MoveToken[] = [];
+  for (const nm of next.maps) {
+    const pm = prev.maps.find((m) => m.id === nm.id);
+    if (!pm || !mapStructureSame(pm, nm)) return null;
+    if (pm.tokens.length !== nm.tokens.length) return null;
+    const oldTokens = new Map(pm.tokens.map((t) => [t.id, t]));
+    for (const nt of nm.tokens) {
+      const ot = oldTokens.get(nt.id);
+      if (!ot) return null;
+      // 除了 x/y/subcell/facing，任何字段变了都说明不只是走路（HP、状态、名字、立绘……）。
+      const keys = new Set([...Object.keys(ot), ...Object.keys(nt)]);
+      for (const key of keys) {
+        if (MOVE_TOKEN_FIELDS.has(key)) continue;
+        if (!sameRef((ot as unknown as Record<string, unknown>)[key], (nt as unknown as Record<string, unknown>)[key])) return null;
+      }
+      if (ot.x !== nt.x || ot.y !== nt.y || ot.facing !== nt.facing
+        || (ot.subcell?.x ?? null) !== (nt.subcell?.x ?? null)
+        || (ot.subcell?.y ?? null) !== (nt.subcell?.y ?? null)) {
+        moves.push(moveSnapshot(nt));
+      }
+    }
+  }
+  return moves.length ? moves : null;
+}
+
+function clearSettleTimer(): void {
+  if (settleTimer === undefined) return;
+  window.clearTimeout(settleTimer);
+  settleTimer = undefined;
+  settleWorld = null;
+}
+
+/** 移动期间每 200ms 补一份完整 world，把迷雾、记忆、其他角色和线索补齐。 */
+function scheduleSettleWorld(w: World): void {
+  settleWorld = w;
+  if (settleTimer !== undefined) return; // 连续移动时也有固定节奏，不无限往后推
+  settleTimer = window.setTimeout(() => {
+    settleTimer = undefined;
+    const out = settleWorld;
+    settleWorld = null;
+    if (!out) return;
+    lastBroadcastWorld = out;
+    send({ type: 'world', world: out });
+  }, MOVE_SETTLE_MS);
+}
+
+function flushBroadcast(): void {
+  timer = undefined;
+  const next = pendingWorld;
+  pendingWorld = null;
+  if (!next) return;
+  lastBroadcastAt = Date.now();
+  const moves = movePatchOf(lastBroadcastWorld, next);
+  if (moves) {
+    sendMovePatch(next, moves);
+    lastBroadcastWorld = next;
+    scheduleSettleWorld(next);
+    return;
+  }
+  clearSettleTimer();
+  lastBroadcastWorld = next;
+  send({ type: 'world', world: next });
+}
+
 export function broadcastWorld(w: World) {
-  clearTimeout(timer);
-  timer = window.setTimeout(() => send({ type: 'world', world: w }), 60);
+  // 原来的写法是纯 debounce：按住方向键时每 30ms 一次更新会把定时器不断往后推，
+  // 60ms 永远到不了，玩家松手后才看到一次大跳。这里改成 leading + throttled trailing。
+  pendingWorld = w;
+  if (timer !== undefined) return;
+  const wait = Math.max(0, BROADCAST_MIN_GAP_MS - (Date.now() - lastBroadcastAt));
+  timer = window.setTimeout(flushBroadcast, wait);
+}
+
+/** 换工程/关房时把还没发出去的那份旧世界扔掉，别把上一场的位置推给下一场。 */
+export function resetBroadcastWorld(): void {
+  if (timer !== undefined) window.clearTimeout(timer);
+  timer = undefined;
+  clearSettleTimer();
+  pendingWorld = null;
+  lastBroadcastWorld = null;
+  lastBroadcastAt = 0;
 }

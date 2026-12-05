@@ -263,7 +263,7 @@ test('asset 账本随连接换代：reset/换工程清空，register 换新账�
   assert.match(reset, /assetSessions\.clear\(\)/);
   // reset 和 drop 都必须清排队请求，否则断线/换房间后队列会留到下一次事件。
   assert.match(sync, /export function resetPlayerBindings\(\): void \{[\s\S]{0,600}clearAssetRequestQueues\(\)/);
-  assert.match(sync, /function dropPlayerAssets\(binding: string\): void \{ clearAssetRequestQueues\(binding\)/);
+  assert.match(sync, /function dropPlayerAssets\(binding: string\): void \{\s*clearAssetRequestQueues\(binding\)/);
   assert.match(sync, /registerOnlinePlayer[\s\S]{0,600}assetSessions\.set\(binding, AssetSession\.fresh\(\)\)/);
   // 同一个 requestId 在途时不能再开一条，否则旧 serve 会串到新账上。
   assert.match(sync, /session\.get\(m\.requestId\) > 0[\s\S]{0,120}rejectAssetRequest/);

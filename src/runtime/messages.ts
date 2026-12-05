@@ -1,10 +1,13 @@
 // 主持端 ↔ 玩家端的业务消息形状。传输层只搬它，不解释它。
-import type { CodeRequest, PendingJudgment, World, Focus, SkillCast, PublicSkill } from '../core/types';
+import type { CodeRequest, PendingJudgment, World, Focus, SkillCast, PublicSkill, Token } from '../core/types';
 
 export type TrialMoveSignal = 'turn' | 'move' | 'prompt' | 'failed';
 
+/** 回执里带的最少位置信息：玩家端先动起来，不等下一份完整 world。 */
+export type MoveToken = Pick<Token, 'id' | 'x' | 'y' | 'subcell' | 'facing'>;
+
 /** 主持人端执行一步移动后的统一回执；试玩和正式带团都走这一种。 */
-export type MoveOutcome = { ok: boolean; msg: string; kind: TrialMoveSignal };
+export type MoveOutcome = { ok: boolean; msg: string; kind: TrialMoveSignal; token?: MoveToken };
 
 export type AssetFailReason = 'missing' | 'forbidden' | 'too-large' | 'read-failed';
 /** 线上房间按需搬媒体：请求只带存储名，分块走现有 relay，服务器不解析。 */
@@ -24,6 +27,7 @@ export type SpectateInfo = {
 
 export type SyncBody =
   | { type: 'world'; world: World; focus?: Focus | null; cast?: SkillCast | null; you?: string; skills?: PublicSkill[]; pathway?: string | null; avatar?: string | null; spectate?: SpectateInfo }
+  | { type: 'world-patch'; moves: MoveToken[] } // 主持端→已收到完整 world 的玩家：只改棋子位置/朝向，迷雾稍后由完整 world 补齐
   | { type: 'spectate'; pcId: string } // 观众→主持：切换跟随角色
   | { type: 'skill-decision'; castId: string; ok: boolean } // 玩家窗口回传：同不同意发动
   | { type: 'hello'; binding?: string }
@@ -34,8 +38,8 @@ export type SyncBody =
   | { type: 'code-result'; id: string; text?: string } // 见证者→玩家：反馈（口头时可空，只为收掉输入框）
   | { type: 'judge-roll'; id: string; title: string; sides: number; value: number; values?: number[]; tens: number | null; units: number | null; material: string; seed: number; rollId: string } // 玩家掷完回传；value 是采信的那颗，优势/劣势时 values 带两颗
   | { type: 'say'; text: string; targetTokenId: string | null } // 玩家窗口→见证者：玩家说了什么
-  | { type: 'move'; dx: number; dy: number } // 玩家窗口→见证者：我要往这个方向走一格
-  | { type: 'move-result'; ok: boolean; msg: string; kind?: TrialMoveSignal } // 见证者→玩家：这一走成没成/是转身还是确认
+  | { type: 'move'; dx: number; dy: number; id?: string } // 玩家窗口→见证者：我要往这个方向走一格；id 用来丢过期回执
+  | { type: 'move-result'; ok: boolean; msg: string; kind?: TrialMoveSignal; id?: string; token?: MoveToken } // 见证者→玩家：这一走成没成/是转身还是确认；token 是执行后的位置
   | { type: 'clear' }
   | { type: 'play'; mediaId: string; label: string; mime: string; blob?: Blob; url?: string }
   | { type: 'stop' }
