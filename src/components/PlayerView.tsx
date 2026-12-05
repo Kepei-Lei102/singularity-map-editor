@@ -61,6 +61,13 @@ export function PlayerView() {
   const [pathway, setPathway] = useState<string | null>(null);
   const [avatar, setAvatar] = useState<string | null>(null);
   const skillTree = groupPublicSkills(skills);
+  /** 技能发动中：玩家只能看，不能动。 */
+  const held = focus?.kind === 'skill';
+  /** 最新一份移动权限。键盘监听只挂一次，所以用 ref 跟着 world 更新。 */
+  const moveFlagsRef = useRef<World['moveFlags']>(null);
+  useEffect(() => { moveFlagsRef.current = world?.moveFlags ?? null; }, [world]);
+  const heldRef = useRef(held);
+  useEffect(() => { heldRef.current = held; }, [held]);
   /** 自己按方向键走格子的结果。没消息就是成了。 */
   const [moveNote, setMoveNote] = useState<{ ok: boolean; msg: string } | null>(null);
   /** 轮到自己掷的判定。玩家不能拒掷，所以只给「掷」。 */
@@ -190,6 +197,13 @@ export function PlayerView() {
       const d = dir[e.key.toLowerCase()];
       if (!d) return;
       e.preventDefault();
+      if (heldRef.current) return;
+      const flags = moveFlagsRef.current;
+      if (flags && !flags.allowed) {
+        // 主持人关了移动、暂停了你，或你不在这张图上：本地先给一句，不发无效请求。
+        setMoveNote({ ok: false, msg: flags.reason ?? '现在不能移动' });
+        return;
+      }
       send({ type: 'move', dx: d[0], dy: d[1] });
     };
     window.addEventListener('keydown', onKey);
@@ -212,7 +226,6 @@ export function PlayerView() {
   const judgmentNotice = world?.judgmentNotice;
   const clues = [...(world?.clues ?? [])].sort((a, b) => b.at - a.at); // 公开过的线索单独带来，物件看不见了也还在
 
-  const held = focus?.kind === 'skill';
   const iAmCaster = !!cast && !!you && cast.actorPcId === you;
   return (
     <div className="player">

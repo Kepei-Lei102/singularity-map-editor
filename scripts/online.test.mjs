@@ -87,7 +87,7 @@ globalThis.window = { setTimeout: () => 0, setInterval: () => 0, addEventListene
 const load = async (name, role, search) => {
   const file = join(temp, name);
   await build({
-    stdin: { contents: `export * from './src/runtime/onlineRoom'; export * from './src/runtime/sync'; export * from './src/core/defaults'; export * from './src/core/store'; export * from './src/runtime/actions'; export * from './src/runtime/media'; export * from './src/runtime/assets'; export * from './src/runtime/trial';`, resolveDir: root },
+    stdin: { contents: `export * from './src/runtime/onlineRoom'; export * from './src/runtime/sync'; export * from './src/core/defaults'; export * from './src/core/store'; export * from './src/runtime/actions'; export * from './src/runtime/media'; export * from './src/runtime/assets'; export * from './src/runtime/trial'; export * from './src/runtime/liveMove';`, resolveDir: root },
     outfile: file, bundle: true, platform: 'node', format: 'cjs', logLevel: 'silent',
     define: { 'import.meta.env': JSON.stringify({ VITE_APP_ROLE: role }) },
   });
@@ -374,6 +374,75 @@ test('线上闭环：主持建房、发邀请、玩家加入、hello/world/say �
   await host.closeOnlineHostRoom();
   await waitFor(() => closed.includes('host-closed'));
   assert.equal(sessionStorage.getItem('ts-online-player'), null);
+});
+
+test('线上正式带团：玩家自由走一格，主持人能暂停/关闭', async () => {
+  const server = await startServer({ port: 0, host: '127.0.0.1', playerOrigin: 'http://localhost:5179', allowNoOrigin: true });
+  servers.push(server);
+  const url = `ws://127.0.0.1:${server.port}`;
+
+  const host = await load('host-live.cjs', 'host', '');
+  const w = host.emptyWorld();
+  const map = w.maps[0];
+  map.autoFog = false;
+  map.spawn = { x: 4, y: 4 };
+  map.tokens = [{ id: 't1', pcId: 'pc', name: '甲', color: '#fff', x: 4, y: 4 }];
+  w.party = [{ id: 'pc', name: '甲', tags: [], color: '#fff' }];
+  w.playerMapId = map.id;
+  host.replaceWorld(w);
+  host.setUI({ mapId: map.id, mode: 'run', liveMove: { enabled: false, paused: [] } });
+  await host.createOnlineHostRoom(url);
+  assert.equal(host.getUI().liveMove.enabled, true, '开房默认允许玩家移动');
+
+  const joinUrl = await host.inviteOnlinePlayer('pc');
+  const u = new URL(joinUrl);
+  const player = await load('player-live.cjs', 'player', u.search);
+  const joined = await player.joinOnlinePlayer(u.searchParams.get('room'), u.searchParams.get('invite'), url);
+  await waitFor(() => host.pcIdForBinding(joined.binding) === 'pc');
+
+  host.listenAsEditor(() => host.send({ type: 'world', world: host.getWorld() }));
+  const seen = [];
+  player.listenAsPlayer((m) => seen.push(m), { online: true, binding: joined.binding });
+  await waitFor(() => seen.some((m) => m.type === 'world' && m.world.moveFlags?.allowed === true));
+  const first = seen.find((m) => m.type === 'world' && m.world.moveFlags?.allowed === true);
+  assert.equal(first.world.moveFlags.allowed, true);
+
+  // 第一下只转身；第二下才走。和试玩同一套朝向规则。
+  player.send({ type: 'move', dx: 0, dy: -1 });
+  await waitFor(() => seen.some((m) => m.type === 'move-result' && m.kind === 'turn'));
+  let tok = host.findMap(host.getWorld(), map.id).tokens.find((t) => t.id === 't1');
+  assert.equal(tok.facing, '北');
+  assert.deepEqual([tok.x, tok.y], [4, 4]);
+
+  player.send({ type: 'move', dx: 0, dy: -1 });
+  await waitFor(() => seen.some((m) => m.type === 'move-result' && m.kind === 'move'));
+  tok = host.findMap(host.getWorld(), map.id).tokens.find((t) => t.id === 't1');
+  assert.deepEqual([tok.x, tok.y], [4, 3]);
+
+  // 主持人推一份世界，玩家端看到位置真的变了。
+  host.send({ type: 'world', world: host.getWorld() });
+  await waitFor(() => seen.some((m) => m.type === 'world'
+    && m.world.maps[0]?.tokens.some((t) => t.pcId === 'pc' && t.x === 4 && t.y === 3)));
+
+  // 按角色暂停：玩家收到 moveFlags，按键被主持人拒绝，棋子不动。
+  host.setLivePlayerPaused('pc', true);
+  await waitFor(() => seen.some((m) => m.type === 'world'
+    && m.world.moveFlags?.allowed === false && m.world.moveFlags?.paused === true));
+  const beforePause = host.findMap(host.getWorld(), map.id).tokens.find((t) => t.id === 't1');
+  player.send({ type: 'move', dx: 1, dy: 0 });
+  await waitFor(() => seen.some((m) => m.type === 'move-result' && m.ok === false && /暂停/.test(m.msg)));
+  tok = host.findMap(host.getWorld(), map.id).tokens.find((t) => t.id === 't1');
+  assert.deepEqual([tok.x, tok.y], [beforePause.x, beforePause.y]);
+
+  // 关掉总开关：同样拒绝，理由是“关闭”。
+  host.setLivePlayerPaused('pc', false);
+  host.setLiveMoveEnabled(false);
+  await waitFor(() => seen.some((m) => m.type === 'world'
+    && m.world.moveFlags?.allowed === false && /关闭/.test(m.world.moveFlags.reason ?? '')));
+  player.send({ type: 'move', dx: 1, dy: 0 });
+  await waitFor(() => seen.some((m) => m.type === 'move-result' && m.ok === false && /关闭/.test(m.msg)));
+
+  await host.closeOnlineHostRoom();
 });
 
 test('watchdog 收掉 active 后队列继续；reset 清掉排队请求', async () => {

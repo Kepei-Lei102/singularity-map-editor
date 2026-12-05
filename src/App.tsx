@@ -25,6 +25,8 @@ import { Splitter, usePanel } from './components/Splitter';
 import { useModalEscape } from './components/useModalEscape';
 import { closeTopModal } from './core/modalStack';
 import { endTrial, startTrial, switchTrialPlayer, toggleMarkMode, trialClick, trialEndTurn, trialMove } from './runtime/trial';
+// 正式带团的自由移动引擎在这里注册；没有这行 onMove 会落到“移动功能还没加载”。
+import './runtime/liveMove';
 import { TrialHud } from './components/TrialHud';
 import { TrialEventCard } from './components/TrialEventCard';
 import { ArtStudio } from './components/ArtStudio';

@@ -532,6 +532,7 @@ label.check.off { opacity: 0.45; }
 
 .online-link { display: flex; gap: 4px; align-items: center; margin: 4px 0; }
 .online-link input { flex: 1; min-width: 0; font-size: 11px; padding: 3px 6px; }
+.move-pause-list { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 2px 2px 4px; font-size: 11px; }
 
 @media (max-width: 1120px) {
   .topbar { flex-wrap: wrap; row-gap: 4px; gap: 6px; padding: 5px 8px; }

@@ -986,6 +986,11 @@ export interface World {
   utterances?: Utterance[] | null;
   /** 只在玩家载荷里：试玩里这个窗口自己的处境——被暂停了？轮到他了吗？ */
   trialFlags?: { paused: boolean; isCurrent: boolean } | null;
+  /**
+   * 只在正式带团的玩家载荷里：这个角色现在能不能自己走一格。
+   * 试玩窗口不带它，试玩继续用 trialFlags；观众也拿不到。
+   */
+  moveFlags?: { allowed: boolean; reason?: string; paused?: boolean } | null;
   version: 3;
   name: string;
   terrains: Terrain[];

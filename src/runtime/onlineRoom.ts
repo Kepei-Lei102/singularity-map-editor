@@ -3,7 +3,7 @@
 import { isRoomCreatedPayload, isRoomInvitedPayload, isRoomJoinedPayload, isRoomReconnectedPayload } from '../protocol';
 import { connectRelay, type RelaySocket } from './wsSocket';
 import { createWsTransport } from './transportWs';
-import { registerOnlinePlayer, resetPlayerBindings, setTransport, unregisterOnlinePlayer, useLocalTransport } from './sync';
+import { registerOnlinePlayer, resetLiveMove, resetPlayerBindings, setLiveMoveEnabled, setTransport, unregisterOnlinePlayer, useLocalTransport } from './sync';
 
 export const relayUrl = (): string => {
   const env = import.meta.env;
@@ -117,6 +117,7 @@ export async function createOnlineHostRoom(url = relayUrl()): Promise<{ roomId: 
         setPeers(0);
         clear(HOST_KEY);
         resetPlayerBindings();
+        resetLiveMove();
         useLocalTransport();
         notifyHostClosed(reason);
       },
@@ -128,6 +129,8 @@ export async function createOnlineHostRoom(url = relayUrl()): Promise<{ roomId: 
     setTransport(transport);
     host = { socket, roomId, hostToken, invites };
     write(HOST_KEY, { roomId, hostToken });
+    // 默认允许玩家自己走一格；主持人可以在「线上房间」里关掉或按角色暂停。
+    setLiveMoveEnabled(true);
     return { roomId };
   } catch (e) {
     socket.close();
@@ -175,6 +178,7 @@ export async function closeOnlineHostRoom(): Promise<void> {
   current.socket.close();
   useLocalTransport();
   resetPlayerBindings();
+  resetLiveMove();
 }
 
 export function onlinePlayerInfo(): { roomId: string; binding: string } | null {
