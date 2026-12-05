@@ -2,6 +2,15 @@
 
 目标：Caddy 在公网 443 终止 TLS；`web`（nginx）和 `relay`（node）由同一个镜像起，只绑 `127.0.0.1`。不引入 homelab/隧道。
 
+## 当前状态（2026-12-05）
+
+- `main` 已并入 CI/CD（PR #1，rebase 合并）：push / PR 到 `main` 自动跑 CI；deploy 保持 tag / 手动触发。
+- CI：`npm ci → tsc → check:secrets → npm test → build:split → build:server`，产物上传 artifact。
+- 发布：打 `v*` tag 或手动触发 deploy → 构建并推 GHCR → rsync `deploy/` → 远端 `deploy.sh` 探活、失败回滚。
+- 线上 `app.game` / `play.game` / `relay.game` 已可达；静态站仍是 2026-12-01 的构建，最新 `main` 尚未重新发布。
+- 服务器已登录 GHCR（`docker login ghcr.io`），可直接拉取私包。
+- 旧 `singularity-map-editor-demo` 项目已暂停（Orca 中隐藏）；旧入口 `game.singularity7.fun` 目前 404。`docs/部署-公网.md` 里的 `online.cjs` 单进程方式仅作旧方案参考。
+
 ## 0. 前置条件
 
 - aliyun 主机已装 Docker + Compose，部署用户在 `docker` 组；系统 Caddy 正常。
