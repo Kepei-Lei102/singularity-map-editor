@@ -1,4 +1,4 @@
-import { playerObject, playerSeen } from './identity';
+import { playerObject, playerSeen, UNKNOWN_OBJECT } from './identity';
 import { objectEnabled } from '../core/objectData.js';
 import { effectiveLayer, visionMembers } from './vision';
 import { visibleArchitectureGeometry } from '../core/architectureData.js';
@@ -35,6 +35,7 @@ export interface RenderOpts {
   viewer?: string | null; // 玩家视角时以谁的眼睛看（视野各自独立时用他自己那份迷雾，标记也按他算）
   numbers?: boolean; // 显示编号 O1 / Z2 / T1 / C1（和给 AI 的图一致）
   objectLabels?: boolean; // 物件名牌子；默认不画
+  revealObject?: string | null; // 玩家端刚辨识成功的物件：短时间内额外亮一个名牌
   rulers?: boolean; // 画面边缘的坐标尺
   subgrid?: boolean; // 作者辅助线：显示 1/3 小格线；打开时强制按小格渲染
   fineEdit?: boolean; // 作者正处在小格编辑：缩小时也强制显示真实小格
@@ -279,6 +280,55 @@ const tokenGlyph = (name: string) => {
   return s.trim().charAt(0) || '?';
 };
 
+/** 玩家端的“未辨识”角标：屏幕像素固定大小，不跟缩放长成盖住贴图的大字。 */
+function drawUnknownBadge(ctx: CanvasRenderingContext2D, X: number, Y: number, W: number, H: number, zoom: number) {
+  const min = Math.min(W, H);
+  const r = Math.min(7 / zoom, min * 0.22);
+  if (r * zoom < 3.5) return;
+  const inset = Math.min(4 / zoom + r, min / 2 - r);
+  if (inset <= 0) return;
+  const cx = X + inset, cy = Y + inset;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(18,18,24,.82)';
+  ctx.fill();
+  ctx.lineWidth = Math.max(.5, 1 / zoom);
+  ctx.strokeStyle = 'rgba(244,241,234,.45)';
+  ctx.stroke();
+  ctx.fillStyle = '#ffd166';
+  ctx.font = `700 ${Math.max(1, r * 1.35)}px system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('?', cx, cy + r * .04);
+  ctx.textAlign = 'start';
+  ctx.textBaseline = 'alphabetic';
+  ctx.restore();
+}
+
+/** 编辑端打开“显示物件名”时，有贴图的物件只在脚印下沿放一条小名牌，不把字铺满素材。 */
+function drawTexturedNamePlate(ctx: CanvasRenderingContext2D, name: string, X: number, Y: number, W: number, H: number, zoom: number) {
+  if (W * zoom < 42 || H * zoom < 14) return;
+  const fs = Math.min(9 / zoom, H * 0.32);
+  if (fs * zoom < 6) return;
+  ctx.font = `600 ${fs}px system-ui, sans-serif`;
+  const text = fitLabel(ctx, name, Math.max(1, W - 8 / zoom));
+  if (!text) return;
+  const tw = ctx.measureText(text).width;
+  const padX = 3 / zoom, padY = 1.5 / zoom;
+  const bw = tw + padX * 2, bh = fs + padY * 2;
+  const bx = X + (W - bw) / 2;
+  const by = Y + H - bh - 2 / zoom;
+  ctx.save();
+  ctx.fillStyle = 'rgba(18,18,24,.72)';
+  ctx.fillRect(bx, by, bw, bh);
+  ctx.fillStyle = '#f4f1ea';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(text, bx + padX, by + padY + fs * .82);
+  ctx.restore();
+}
+
 export function drawObject(ctx: CanvasRenderingContext2D, o: MapObject, player: boolean, zoom: number, scale: number, labelOnly = false, showLabel = true, texture?: TextureSpec, imageOf?: (mediaId: string) => CanvasImageSource | null, alpha = 1) {
   const ax = (o.anchor?.x ?? 0) / 3, ay = (o.anchor?.y ?? 0) / 3;
   const X = (o.x + ax) * CS, Y = (o.y + ay) * CS, W = o.w * CS, H = o.h * CS;
@@ -361,7 +411,11 @@ export function drawObject(ctx: CanvasRenderingContext2D, o: MapObject, player: 
   ctx.fillStyle = decorated ? '#f4f1ea' : textColor(o.color);
   if (decorated) { ctx.strokeStyle = 'rgba(18,18,24,0.8)'; ctx.lineWidth = 1 / zoom; ctx.lineJoin = 'round'; }
   const label = (text: string, x: number, y: number) => { if (decorated) ctx.strokeText(text, x, y); ctx.fillText(text, x, y); };
-  if (big) {
+  if (textured && player) {
+    // 玩家端的贴图物件不铺名字：字会盖住素材，也不该靠一个字来认物。
+    // 未辨识只给一个角落问号；辨识后角标消失，名字交给悬停/点按浮签。
+    if (o.name === UNKNOWN_OBJECT) drawUnknownBadge(ctx, X, Y, W, H, zoom);
+  } else if (big) {
     const width = W - 10;
     const lineHeight = 12;
     // Bottom padding and the height footer never belong to the name/state text area.
@@ -377,8 +431,11 @@ export function drawObject(ctx: CanvasRenderingContext2D, o: MapObject, player: 
       const t = fitLabel(ctx, `${o.height}m`, width);
       label(t, X + W - 5 - ctx.measureText(t).width, Y + H - 5);
     }
+  } else if (textured) {
+    // 编辑端打开“显示物件名”时，小物件也只在下沿放一条名牌，不再画居中首字。
+    drawTexturedNamePlate(ctx, o.name, X, Y, W, H, zoom);
   } else {
-    const glyph = textured ? (labelChars(o.name)[0] || '') : (o.icon || labelChars(o.name)[0] || '');
+    const glyph = o.icon || labelChars(o.name)[0] || '';
     const chars = labelChars(glyph);
     let fs = Math.min(W, H) * 0.55;
     let lines = [glyph];
@@ -1006,8 +1063,8 @@ export function render(
   // This is display aggregation: all object footprints and interactions stay intact.
   // 物件名牌子默认不画：贴图物件上的字会盖住素材本身，要看名字去检查器。
   // 不传就按旧行为画（测试、外部预览用）；编辑器显式传 ui.showObjectLabels，默认 false。
-  // 玩家端没有检查器，辨识结果（“未辨识物件”→真名/图标/状态）只能靠这块牌子表达，
-  // 所以玩家视角始终画牌子，不受主持端那个开关影响——否则揭幕在玩家窗口里完全看不出来。
+  // 玩家端仍然跑这一遍，但 drawObject 对贴图物件只画未辨识角标，不铺名字；
+  // 真名交给悬停/点按浮签和揭幕时那一下短名牌，所以不受主持端牌子开关影响。
   const showObjectLabels = player || (o.objectLabels ?? true);
   for (const { objects, fog, textureOf } of (showObjectLabels ? labelSets : [])) {
     if (fog) { ctx.save(); ctx.clip(clipPathFor(fog)); }
@@ -1302,6 +1359,18 @@ function drawTokenArt(
     if (so && objectEnabled(map, so)) tagged.add(so);
     if (o.tool === 'zone') map.objects.filter(ob => objectEnabled(map, ob) && ob.kind === 'zone').forEach(ob => tagged.add(ob));
     if (o.hover && o.tool === 'select') {
+      const h = o.hover;
+      const ho = map.objects.filter((x) => objectEnabled(map, x) && h.x >= x.x && h.x < x.x + x.w && h.y >= x.y && h.y < x.y + x.h)
+        .sort((a, b) => Number(a.kind === 'zone') - Number(b.kind === 'zone') || b.height - a.height)[0];
+      if (ho) tagged.add(ho);
+    }
+  } else {
+    // 玩家端没有检查器：悬停/点按物件时浮签显示名字、状态、高度。
+    if (o.revealObject) {
+      const ro = map.objects.find((x) => x.id === o.revealObject);
+      if (ro && objectEnabled(map, ro)) tagged.add(ro);
+    }
+    if (o.hover) {
       const h = o.hover;
       const ho = map.objects.filter((x) => objectEnabled(map, x) && h.x >= x.x && h.x < x.x + x.w && h.y >= x.y && h.y < x.y + x.h)
         .sort((a, b) => Number(a.kind === 'zone') - Number(b.kind === 'zone') || b.height - a.height)[0];

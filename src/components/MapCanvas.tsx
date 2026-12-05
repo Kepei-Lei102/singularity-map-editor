@@ -12,6 +12,7 @@ import { checkSlidingMove, slidingPuzzleForObject } from '../scene/sliding';
 import { newObject } from '../core/defaults';
 import { brushCells, render, type Mode, type Rect } from '../scene/render';
 import { subscribeTexture } from '../scene/texture';
+import { playerObject, UNKNOWN_OBJECT } from '../scene/identity';
 
 type Drag =
   | { k: 'wall'; ax: number; ay: number; bx: number; by: number }
@@ -132,6 +133,31 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
   const [texTick, setTexTick] = useState(0);
   useEffect(() => subscribeTexture(() => setTexTick((n) => n + 1)), []);
 
+  // 玩家端：某件物件从“未辨识”变成已知时，短暂亮一下名牌。
+  // 平时不画名字，免得盖住贴图；名字靠悬停/点按浮签看。
+  const [reveal, setReveal] = useState<{ id: string; name: string } | null>(null);
+  const revealTimer = useRef<number | null>(null);
+  const knownNames = useRef<Map<string, string>>(new Map());
+  useEffect(() => {
+    if (mode !== 'player') { knownNames.current.clear(); setReveal(null); return; }
+    const from = knownNames.current;
+    const next = new Map<string, string>();
+    let justKnown: { id: string; name: string } | null = null;
+    for (const m of world.maps) for (const ob of m.objects) {
+      const name = world.labels ? ob.name : playerObject(ob, viewer).name;
+      next.set(ob.id, name);
+      const prev = from.get(ob.id);
+      if (!justKnown && prev === UNKNOWN_OBJECT && name !== UNKNOWN_OBJECT) justKnown = { id: ob.id, name };
+    }
+    knownNames.current = next;
+    if (justKnown) {
+      setReveal(justKnown);
+      if (revealTimer.current !== null) window.clearTimeout(revealTimer.current);
+      revealTimer.current = window.setTimeout(() => { revealTimer.current = null; setReveal(null); }, 2200);
+    }
+  }, [world, mode, viewer]);
+  useEffect(() => () => { if (revealTimer.current !== null) window.clearTimeout(revealTimer.current); }, []);
+
   // 有标记时，每 10 秒重画一次（标记按真实时间变淡）
   const [tick, setTick] = useState(0);
   // 棋子有立绘就每 120ms 重画一次，让 idle / 走图动起来（12fps 足够，走图默认 8fps）。
@@ -193,6 +219,7 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
         tool: ui.tool, pending: ui.pendingConn, showFog: ui.showFogInEdit, viewer,
         numbers: mode === 'player' ? playerNumbers : ui.showNumbers, rulers: mode === 'player' ? true : ui.showRulers,
         objectLabels: ui.showObjectLabels,
+        revealObject: mode === 'player' ? reveal?.id : undefined,
         subgrid: ui.showSubgrid,
         fineEdit: ui.fine,
         style: ui.show3q === undefined ? undefined : ui.show3q ? '3q' : 'flat',
@@ -201,7 +228,7 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
     frame = requestAnimationFrame(draw);
     return () => { if (frame) cancelAnimationFrame(frame); };
   }, [
-    map, view, size.w, size.h, mode, preview, hover,
+    map, view, size.w, size.h, mode, preview, hover, reveal,
     ui.selection, brushDep, ui.tool, ui.pendingConn, ui.showFogInEdit, ui.showNumbers, ui.showRulers, ui.showObjectLabels, ui.showSubgrid, ui.fine, ui.show3q,
     viewer, playerNumbers, texTick, tick, marks,
     world.terrains, world.materials, world.party, world.labels, world.connections, world.npcs,
@@ -657,10 +684,14 @@ export function MapCanvasImpl({ world, map, mode, playerNumbers = false, follow,
     const dr = drag.current;
     drag.current = null;
     if (!dr) return;
-    // 玩家视角下，没拖动的点击 = 点了一格
-    if (dr.k === 'pan' && mode === 'player' && onCellClick) {
+    // 玩家视角下，没拖动的点击 = 点了一格；同时把浮签留在这一格。
+    // 触屏没有鼠标悬停，点一下就是“我要看这件东西”。
+    if (dr.k === 'pan' && mode === 'player') {
       const { sx, sy, cx, cy } = toCell(e);
-      if (Math.hypot(sx - dr.sx, sy - dr.sy) < 4) onCellClick(cx, cy);
+      if (Math.hypot(sx - dr.sx, sy - dr.sy) < 4) {
+        setHover({ x: cx, y: cy });
+        onCellClick?.(cx, cy);
+      }
     }
     if (dr.k === 'marquee') {
       setMarquee(null);

@@ -265,7 +265,7 @@ test('player canvas and numbering hide identity at both zoom levels until identi
   o.identity={party:true};assert.ok(drawing(world,map,'player').text.some(x=>x.value.includes('钟')));
 });
 
-test('玩家窗口没有检查器：即使主持端关掉“显示物件名”，揭幕后的名字/图标也要画出来', () => {
+test('玩家窗口没有检查器：未贴图的色块即使主持端关掉“显示物件名”，揭幕后也要写名字/图标', () => {
   const {world,map}=fixture();map.tokens=[];map.objects=[map.objects[0]];map.fog.fill(1);
   const o=map.objects[0];o.name='布谷鸟钟';o.icon='钟';o.states=['报时','静音'];
   const text=()=>drawing(world,map,'player',4,{objectLabels:false}).text.map(x=>x.value).join('');
@@ -276,6 +276,26 @@ test('玩家窗口没有检查器：即使主持端关掉“显示物件名”�
   o.identity={party:true};
   assert.ok(text().includes('布谷鸟钟'));
   assert.ok(text().includes('报时'));
+});
+
+test('有贴图的玩家物件不再把名字铺在素材上：未辨识只有问号角标，辨识后名字走悬停浮签', () => {
+  const {world,map}=fixture();map.tokens=[];map.objects=[map.objects[0]];map.fog.fill(1);
+  const o=map.objects[0];o.name='布谷鸟钟';o.icon='钟';o.states=['报时','静音'];o.textured=true;
+  for(const zoom of [1,4]) {
+    const text=drawing(world,map,'player',zoom).text.map(x=>x.value).join('');
+    assert.ok(text.includes('?'), `zoom ${zoom} 的未辨识物件要有问号角标`);
+    assert.ok(!text.includes('钟'));assert.ok(!text.includes('报时'));assert.ok(!text.includes('布谷鸟钟'));
+  }
+  // 辨识成功后角标消失，名字只在悬停浮签里出现。
+  o.identity={party:true};
+  const idle=drawing(world,map,'player',4).text.map(x=>x.value).join('');
+  assert.ok(!idle.includes('?'));
+  assert.ok(!idle.includes('布谷鸟钟'));assert.ok(!idle.includes('报时'));
+  const tagged=drawing(world,map,'player',4,{hover:{x:o.x+.5,y:o.y+.5}}).text.map(x=>x.value).join('');
+  assert.ok(tagged.includes('布谷鸟钟'));assert.ok(tagged.includes('报时'));
+  // 揭幕瞬间的名牌可以脱离悬停单独出现。
+  const flashed=drawing(world,map,'player',4,{revealObject:o.id}).text.map(x=>x.value).join('');
+  assert.ok(flashed.includes('布谷鸟钟'));
 });
 
 test('wide short object keeps name/state in complete rows above the footer; same-cell labels remain deduplicated', () => {
