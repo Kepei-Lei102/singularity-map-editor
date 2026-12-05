@@ -1006,7 +1006,10 @@ export function render(
   // This is display aggregation: all object footprints and interactions stay intact.
   // 物件名牌子默认不画：贴图物件上的字会盖住素材本身，要看名字去检查器。
   // 不传就按旧行为画（测试、外部预览用）；编辑器显式传 ui.showObjectLabels，默认 false。
-  for (const { objects, fog, textureOf } of (o.objectLabels ?? true ? labelSets : [])) {
+  // 玩家端没有检查器，辨识结果（“未辨识物件”→真名/图标/状态）只能靠这块牌子表达，
+  // 所以玩家视角始终画牌子，不受主持端那个开关影响——否则揭幕在玩家窗口里完全看不出来。
+  const showObjectLabels = player || (o.objectLabels ?? true);
+  for (const { objects, fog, textureOf } of (showObjectLabels ? labelSets : [])) {
     if (fog) { ctx.save(); ctx.clip(clipPathFor(fog)); }
     const stacks = new Map<string, MapObject[]>();
     for (const ob of objects) {

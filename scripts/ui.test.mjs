@@ -120,7 +120,7 @@ test('多选时点空白只框选；松手没拖动才落成单格，不会按�
   assert.deepEqual(api.getUI().selection, { type: 'cell', mapId: map.id, x: 9, y: 9 });
 });
 
-function drawing(world, map, mode = 'edit', zoom = 4) {
+function drawing(world, map, mode = 'edit', zoom = 4, extra = {}) {
   const text = [], strokes = [], fills = [];
   const state = [];
   const ctx = new Proxy({
@@ -136,7 +136,7 @@ function drawing(world, map, mode = 'edit', zoom = 4) {
     strokeText(value) { strokes.push(value); },
     fillRect(...rect) { fills.push({ rect, color: this.fillStyle }); },
   }, { get: (target,key) => key in target ? target[key] : () => {} });
-  api.render(ctx, 1400, 1000, 1, world, map, { zoom, panX: 0, panY: 0 }, { mode, tool: 'pan', selection: null, hover: null, preview: null, brush: 1, pending: null, showFog: false });
+  api.render(ctx, 1400, 1000, 1, world, map, { zoom, panX: 0, panY: 0 }, { mode, tool: 'pan', selection: null, hover: null, preview: null, brush: 1, pending: null, showFog: false, ...extra });
   return { text,strokes,fills };
 }
 
@@ -263,6 +263,19 @@ test('player canvas and numbering hide identity at both zoom levels until identi
   o.identity={recipients:['a']};assert.equal(api.playerNumbering(world,map,'a')[0].name,'布谷鸟钟');
   assert.equal(api.playerNumbering(world,map,'b')[0].icon,'');
   o.identity={party:true};assert.ok(drawing(world,map,'player').text.some(x=>x.value.includes('钟')));
+});
+
+test('玩家窗口没有检查器：即使主持端关掉“显示物件名”，揭幕后的名字/图标也要画出来', () => {
+  const {world,map}=fixture();map.tokens=[];map.objects=[map.objects[0]];map.fog.fill(1);
+  const o=map.objects[0];o.name='布谷鸟钟';o.icon='钟';o.states=['报时','静音'];
+  const text=()=>drawing(world,map,'player',4,{objectLabels:false}).text.map(x=>x.value).join('');
+  // 未辨识时只给轮廓和“未辨识物件”，不给真名/图标/状态。
+  assert.ok(text().includes('未辨识物件'));
+  assert.ok(!text().includes('钟'));assert.ok(!text().includes('报时'));
+  // 揭幕后玩家窗口必须能看见变化，不能因为主持端牌子开关是关的就一笔不画。
+  o.identity={party:true};
+  assert.ok(text().includes('布谷鸟钟'));
+  assert.ok(text().includes('报时'));
 });
 
 test('wide short object keeps name/state in complete rows above the footer; same-cell labels remain deduplicated', () => {
