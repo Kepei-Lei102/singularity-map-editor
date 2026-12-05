@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { listenAsPlayer, playerDiceMode, reportJudgmentRoll, send, type SyncMsg } from '../runtime/sync';
 import { ensureOnlinePlayer, onlinePlayerInfo, onOnlinePlayerClosed } from '../runtime/onlineRoom';
-import type { CodeRequest, CombatNotice, Focus, PendingJudgment, PublicSkill, SkillCast, Utterance, World } from '../core/types';
+import type { CodeRequest, CombatNotice, Focus, PendingJudgment, PlayerLedger, PublicSkill, SkillCast, Utterance, World } from '../core/types';
 import { TIER_LABEL } from '../core/types';
 import { MapCanvas } from './MapCanvas';
+import { PlayerLedgerPanel } from './PlayerLedgerPanel';
 import { UTTERANCE_MAX } from '../rules/dialogue';
 import { MediaView } from './MediaPanel';
 import { applyMediaIndex, mediaChanged, mediaIsRemote } from '../runtime/media';
@@ -72,6 +73,7 @@ export function PlayerView() {
   const [skills, setSkills] = useState<PublicSkill[]>([]);
   const [pathway, setPathway] = useState<string | null>(null);
   const [avatar, setAvatar] = useState<string | null>(null);
+  const [ledger, setLedger] = useState<PlayerLedger | null>(null);
   const skillTree = groupPublicSkills(skills);
   /** 技能发动中：玩家只能看，不能动。 */
   const held = focus?.kind === 'skill';
@@ -154,7 +156,7 @@ export function PlayerView() {
   /** 掷过的骰子。优势/劣势要两颗，所以这里是个数组。 */
   const [rolled, setRolled] = useState<{ sides: number; rolls: DiceTrayRecord[]; taken: number } | null>(null);
   /** 底部抽屉：一次只开一个。 */
-  const [drawer, setDrawer] = useState<'clues' | 'skills' | 'notes' | 'talk' | null>(null);
+  const [drawer, setDrawer] = useState<'clues' | 'skills' | 'notes' | 'talk' | 'ledger' | null>(null);
   /** 线上房间：连上了等主持人推地图；连不上就把原因显示出来。 */
   const [online, setOnline] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
@@ -192,7 +194,7 @@ export function PlayerView() {
   useEffect(() => onOnlinePlayerClosed((reason) => {
     assets.current?.reset();
     applyMediaIndex(null);
-    setWorld(null); setMedia(null); setPending(null); setRolled(null);
+    setWorld(null); setMedia(null); setPending(null); setRolled(null); setLedger(null);
     setJoinError(`房间已关闭：${reason}`);
   }), []);
   useEffect(() => {
@@ -210,6 +212,7 @@ export function PlayerView() {
         setSkills(m.skills ?? []);
         setPathway(m.pathway ?? null);
         setAvatar(m.avatar ?? null);
+        setLedger(m.ledger ?? null);
         if (m.world.combatNotice) setNotice((cur) => (cur?.id === m.world.combatNotice!.id ? cur : m.world.combatNotice!));
         // 世界推送里也带一份自己的待掷判定：刷新后不丢；
         // 推送里没有判定（或不是这一笔）说明已经结束，顺手收掉骰盘——兜住所有忘了发 judge-cancel 的路径。
@@ -228,7 +231,7 @@ export function PlayerView() {
         setCodeRequest((cur) => cur?.id === m.id ? null : cur);
         if (m.text) setCodeFeedback(m.text);
       }
-      else if (m.type === 'clear') { assets.current?.reset(); applyMediaIndex(null); setWorld(null); setMedia(null); setFocus(null); setCast(null); setPending(null); setRolled(null); setCodeRequest(null); setCodeSent(false); setCodeText(''); setCodeFeedback(null); }
+      else if (m.type === 'clear') { assets.current?.reset(); applyMediaIndex(null); setWorld(null); setMedia(null); setFocus(null); setCast(null); setPending(null); setRolled(null); setCodeRequest(null); setCodeSent(false); setCodeText(''); setCodeFeedback(null); setLedger(null); }
       else if (m.type === 'move-result') {
         const waiting = pendingMoveRef.current;
         if (waiting && m.id && m.id !== waiting.id) return; // 过期回执：别拿旧位置盖掉新的
@@ -351,6 +354,7 @@ export function PlayerView() {
   const judgment = world?.judgments?.slice(-1)[0];
   const judgmentNotice = world?.judgmentNotice;
   const clues = [...(world?.clues ?? [])].sort((a, b) => b.at - a.at); // 公开过的线索单独带来，物件看不见了也还在
+  const activeTraumaCount = me?.traumas?.filter((t) => t.status === 'active').length ?? 0;
 
   const iAmCaster = !!cast && !!you && cast.actorPcId === you;
   return (
@@ -365,6 +369,8 @@ export function PlayerView() {
       {/* 底部状态条：自己的人、自己的血、自己的 ME。这一条始终在。 */}
       {map && (() => {
         const { hp, max } = hpOf(me ?? {});
+        const credits = me?.credits;
+        const activeTraumas = me?.traumas?.filter((t) => t.status === 'active').length ?? 0;
         return <div className="player-status">
           {avatar ? <img className="player-status-avatar" src={avatar} alt="" /> : <i className="dot" style={{ background: me?.color ?? '#fff' }} />}
           <span className="player-status-name">{me?.name ?? '你'}{world?.trialFlags && <span className="player-trial-badge" title="试玩占位角色，不是正式角色">试玩占位</span>}</span>
@@ -372,7 +378,19 @@ export function PlayerView() {
             <span className="bar"><span className="bar-fill" style={{ width: `${max ? Math.max(0, Math.min(100, (hp / max) * 100)) : 0}%` }} /></span>
             <b>{hp} / {max}</b>
           </span>
-          {me?.me !== undefined && <span className="player-status-me" title="ME">ME {me.me}{me.meMax ? ` / ${me.meMax}` : ''}</span>}
+          {me?.me !== undefined && <span className="player-status-me" title="ME">ME {me.me}{me.meMax !== undefined ? ` / ${me.meMax}` : ''}</span>}
+          {me && (credits !== undefined || ledger) && (
+            <button
+              className={`player-status-ledger ${drawer === 'ledger' ? 'on' : ''}`}
+              onClick={() => setDrawer(drawer === 'ledger' ? null : 'ledger')}
+              title={`信用点${credits !== undefined ? ` ${credits}` : ''}${activeTraumas > 0 ? ` · 心理创伤 ${activeTraumas}` : ''}`}
+              aria-expanded={drawer === 'ledger'}
+            >
+              <span className="player-status-credit-label">信用点</span>
+              <b className={`player-status-credit ${credits !== undefined && credits < 0 ? 'debt' : ''}`}>{credits ?? 0}</b>
+              {activeTraumas > 0 && <span className="player-status-trauma">创伤 {activeTraumas}</span>}
+            </button>
+          )}
           <span className="spacer" />
           <button className="player-nums" onClick={() => setNums(!nums)}>{nums ? '隐藏编号' : '显示编号'}</button>
         </div>;
@@ -413,6 +431,9 @@ export function PlayerView() {
         <button className={`player-dock-btn ${drawer === 'skills' ? 'on' : ''}`} onClick={() => setDrawer(drawer === 'skills' ? null : 'skills')} title="技能">
           <span className="player-dock-icon">◇</span>{skills.length > 0 && <span className="player-dock-badge">{skills.length}</span>}
         </button>
+        <button className={`player-dock-btn ${drawer === 'ledger' ? 'on' : ''}`} onClick={() => setDrawer(drawer === 'ledger' ? null : 'ledger')} title="我的角色 / 小队账本">
+          <span className="player-dock-icon">◎</span>{activeTraumaCount > 0 && <span className="player-dock-badge">{activeTraumaCount}</span>}
+        </button>
         <button className={`player-dock-btn ${drawer === 'talk' ? 'on' : ''}`} onClick={() => setDrawer(drawer === 'talk' ? null : 'talk')} title="说话">
           <span className="player-dock-icon">💬</span>
         </button>
@@ -424,8 +445,10 @@ export function PlayerView() {
       {drawer && (
         <aside className={`player-drawer ${drawer}`}>
           <div className="player-drawer-head">
-            <b>{drawer === 'clues' ? '线索' : drawer === 'skills' ? '我的技能' : drawer === 'talk' ? '说话' : '我的笔记'}</b>
-            {drawer === 'skills' && pathway && <span className="muted">当前途径：{pathway}</span>}
+            <b>{drawer === 'clues' ? '线索' : drawer === 'skills' ? '我的技能' : drawer === 'talk' ? '说话' : drawer === 'ledger' ? '我的角色' : '我的笔记'}</b>
+            {drawer === 'skills' && (
+              <span className="muted player-skill-me">当前途径：{pathway ?? '—'} · ME {me?.me ?? '—'}{me?.meMax !== undefined ? ` / ${me.meMax}` : ''}</span>
+            )}
             <span className="spacer" />
             <button className="small" onClick={() => setDrawer(null)}>收起</button>
           </div>
@@ -449,13 +472,18 @@ export function PlayerView() {
                   {path.groups.map((group) => (
                     <div key={group.name} className="player-skill-group">
                       <div className="player-skill-group-name">{group.name}</div>
-                      {group.skills.map((sk) => (
-                        <div key={sk.id} className="player-skill">
-                          <b>【{sk.name}】</b> <span className="muted">{sk.group} · 序列 {sk.sequence} · {sk.me} ME</span>
-                          {pathway && sk.pathway !== pathway && <span className="badge">换途径 +1 ME</span>}
-                          <div>{sk.desc}</div>
-                        </div>
-                      ))}
+                      {group.skills.map((sk) => {
+                        const cost = sk.me + (pathway && sk.pathway !== pathway ? 1 : 0);
+                        const short = me?.me !== undefined && cost > me.me;
+                        return (
+                          <div key={sk.id} className={`player-skill ${short ? 'short' : ''}`}>
+                            <b>【{sk.name}】</b>{' '}
+                            <span className="muted">{sk.group} · 序列 {sk.sequence} · {cost} ME{cost !== sk.me ? '（含换途径 +1）' : ''}</span>
+                            {short && <span className="badge warn">ME 不足</span>}
+                            <div>{sk.desc}</div>
+                          </div>
+                        );
+                      })}
                     </div>
                   ))}
                 </div>
@@ -492,6 +520,7 @@ export function PlayerView() {
               </div>
               {sayErr && <div className="player-say-err">{sayErr}</div>}
             </>}
+            {drawer === 'ledger' && <PlayerLedgerPanel ledger={ledger} pc={me ?? null} />}
             {drawer === 'notes' && <textarea className="player-notes" value={notes} placeholder="记下你想记的：谁说过什么、哪里去过、要办什么事。只存在这台电脑上，不发给主持人。"
               onChange={(e) => saveNotes(e.target.value)} />}
           </div>

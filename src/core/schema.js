@@ -408,6 +408,179 @@ export function checkArchitecture(m) {
   }
 }
 
+/** 信用点/账本的整数上限：和 JS 安全整数、PostgreSQL bigint 都能对上。 */
+export const MAX_CREDITS = 9007199254740991;
+const MAX_PARTICIPANTS = 64;
+
+/** 有长度要求的文字：先查类型，再按字符数算长度（中文、emoji 不按字节多算）。 */
+function ledgerText(c, v, where, max) {
+  c.str(v, where);
+  if (!v.trim()) c.fail(where, '不能为空');
+  if ([...v].length > max) c.fail(where, `最多 ${max} 字`);
+}
+
+/** 心理创伤实例：只有当前状态，历史在 w.traumaLedger 里。 */
+function checkTraumaInstances(list, where, c) {
+  const { fail, obj, arr, str, optStr, optNum, oneOf, unique, id } = c;
+  arr(list, where).forEach((t, i) => {
+    const at = `${where}[${i}]`;
+    obj(t, at); id(t.id, `${at}.id`);
+    ledgerText(c, t.description, `${at}.description`, 2000);
+    oneOf(t.status, ['active', 'healed', 'voided'], `${at}.status`);
+    c.num(t.acquiredAt, `${at}.acquiredAt`, 0);
+    ledgerText(c, t.acquiredReason, `${at}.acquiredReason`, 1000);
+    if (t.acquiredSessionId !== undefined && t.acquiredSessionId !== null) str(t.acquiredSessionId, `${at}.acquiredSessionId`);
+    if (t.definitionId !== undefined && t.definitionId !== null) {
+      id(t.definitionId, `${at}.definitionId`);
+      c.int(t.definitionVersion, `${at}.definitionVersion`, 1, MAX_CREDITS);
+    } else if (t.definitionVersion !== undefined && t.definitionVersion !== null) {
+      fail(`${at}.definitionVersion`, '有定义版本却没有定义 ID');
+    }
+    if (t.healedSessionId !== undefined && t.healedSessionId !== null) str(t.healedSessionId, `${at}.healedSessionId`);
+    optNum(t.healedAt, `${at}.healedAt`, 0);
+    if (t.healingReason !== undefined && t.healingReason !== null) ledgerText(c, t.healingReason, `${at}.healingReason`, 1000);
+    // 状态和治愈字段必须一致，免得界面显示「已治愈」却没有治愈时间。
+    if (t.status === 'active' && (t.healedAt != null || t.healedSessionId != null || t.healingReason != null))
+      fail(at, '有效创伤不能带治愈信息');
+    if (t.status === 'healed' && (typeof t.healedAt !== 'number' || !t.healingReason))
+      fail(at, '已治愈的创伤要有治愈时间和原因');
+  });
+  unique(list, where);
+}
+
+/**
+ * 正式场次记录 + 信用点/创伤流水。全部可选：旧工程没有这些字段，读出来就是空账本。
+ * 条目本身是事实来源，所以这里查得比普通字段严：余额要平、冲正只能一次、版本号和命令号不能重复。
+ */
+function checkRecordsAndLedger(w, c) {
+  const { fail, obj, arr, str, optStr, int, num, optNum, oneOf, unique, id } = c;
+  const recordIds = new Set();
+
+  if (w.records !== undefined) {
+    arr(w.records, 'records').forEach((r, i) => {
+      const at = `records[${i}]`;
+      obj(r, at); id(r.id, `${at}.id`);
+      str(r.title, `${at}.title`);
+      if ([...r.title].length > 200) fail(`${at}.title`, '最多 200 字');
+      oneOf(r.status, ['scheduled', 'completed', 'cancelled'], `${at}.status`);
+      int(r.version, `${at}.version`, 0, MAX_CREDITS);
+      const seen = new Set();
+      arr(r.participants, `${at}.participants`).forEach((p, k) => {
+        const pa = `${at}.participants[${k}]`;
+        obj(p, pa); str(p.pcId, `${pa}.pcId`);
+        if (seen.has(p.pcId)) fail(pa, `同一个角色重复：${p.pcId}`);
+        seen.add(p.pcId);
+        optStr(p.note, `${pa}.note`);
+      });
+      if (r.participants.length > MAX_PARTICIPANTS) fail(`${at}.participants`, `最多 ${MAX_PARTICIPANTS} 位`);
+      optNum(r.startedAt, `${at}.startedAt`, 0);
+      optNum(r.endedAt, `${at}.endedAt`, 0);
+      if (typeof r.startedAt === 'number' && typeof r.endedAt === 'number' && r.endedAt < r.startedAt)
+        fail(at, '结束时间早于开场时间');
+      if (r.external !== undefined) {
+        const ex = obj(r.external, `${at}.external`);
+        oneOf(ex.provider, ['singularity'], `${at}.external.provider`);
+        str(ex.sessionId, `${at}.external.sessionId`);
+        int(ex.version, `${at}.external.version`, 0, MAX_CREDITS);
+        optStr(ex.moduleId, `${at}.external.moduleId`);
+      }
+      recordIds.add(r.id);
+    });
+    unique(w.records, 'records');
+  }
+
+  const entries = new Map(); // 流水 id → { e, at }，冲正要回查原流水
+  const versions = new Map(); // `${pcId}:${pcVersion}` → 出现位置
+  const commands = new Map(); // `${pcId}:${commandId}` → 出现位置
+  const remember = (map, key, where, what) => {
+    if (map.has(key)) fail(where, `和 ${map.get(key)} 重复（${what}）`);
+    map.set(key, where);
+  };
+
+  if (w.creditLedger !== undefined) {
+    arr(w.creditLedger, 'creditLedger').forEach((e, i) => {
+      const at = `creditLedger[${i}]`;
+      obj(e, at); id(e.id, `${at}.id`);
+      id(e.commandId, `${at}.commandId`);
+      str(e.pcId, `${at}.pcId`);
+      int(e.pcVersion, `${at}.pcVersion`, 0, MAX_CREDITS);
+      oneOf(e.kind, ['income', 'expense', 'reversal'], `${at}.kind`);
+      oneOf(e.source, ['session', 'initialization', 'adjustment'], `${at}.source`);
+      int(e.delta, `${at}.delta`, -MAX_CREDITS, MAX_CREDITS);
+      if (e.delta === 0) fail(`${at}.delta`, '不能是 0');
+      int(e.balanceBefore, `${at}.balanceBefore`, -MAX_CREDITS, MAX_CREDITS);
+      int(e.balanceAfter, `${at}.balanceAfter`, -MAX_CREDITS, MAX_CREDITS);
+      ledgerText(c, e.reason, `${at}.reason`, 1000);
+      num(e.occurredAt, `${at}.occurredAt`, 0);
+      num(e.recordedAt, `${at}.recordedAt`, 0);
+      optStr(e.actor, `${at}.actor`);
+      if (e.remoteEntryId !== undefined && e.remoteEntryId !== null) str(e.remoteEntryId, `${at}.remoteEntryId`);
+      if (e.remoteVersion !== undefined) int(e.remoteVersion, `${at}.remoteVersion`, 0, MAX_CREDITS);
+      if (e.kind === 'income' && e.delta < 0) fail(`${at}.delta`, '收入必须是正数');
+      if (e.kind === 'expense' && e.delta > 0) fail(`${at}.delta`, '支出必须是负数');
+      // 用 BigInt 求和，贴着安全整数边界时也不会因为浮点误差蒙混过关。
+      if (BigInt(e.balanceAfter) !== BigInt(e.balanceBefore) + BigInt(e.delta))
+        fail(at, '余额不平：before + delta ≠ after');
+      if (e.source === 'session') {
+        if (e.sessionId == null) fail(`${at}.sessionId`, '场次来源必须关联场次');
+        if (!recordIds.has(e.sessionId)) fail(`${at}.sessionId`, `找不到场次 ${e.sessionId}`);
+      } else if (e.sessionId != null) fail(`${at}.sessionId`, '非场次流水不能关联场次');
+      if (e.kind === 'reversal') {
+        if (e.reversalOfEntryId == null) fail(`${at}.reversalOfEntryId`, '冲正必须指向原流水');
+      } else if (e.reversalOfEntryId != null) fail(`${at}.reversalOfEntryId`, '只有冲正才指向原流水');
+      remember(versions, `${e.pcId}:${e.pcVersion}`, at, '版本号');
+      remember(commands, `${e.pcId}:${e.commandId}`, at, '命令号');
+      entries.set(e.id, { e, at });
+    });
+    unique(w.creditLedger, 'creditLedger');
+  }
+
+  const reversed = new Set(); // 已被冲正的原流水 id；一条只能冲一次
+  for (const { e, at } of entries.values()) {
+    if (e.kind !== 'reversal') continue;
+    const original = entries.get(e.reversalOfEntryId);
+    if (!original) fail(at, `找不到被冲正的流水 ${e.reversalOfEntryId}`);
+    if (original.e.id === e.id) fail(at, '不能冲正自己');
+    if (original.e.kind === 'reversal') fail(at, '不能冲正冲正流水');
+    if (original.e.pcId !== e.pcId) fail(at, '冲正必须和被冲正的流水属于同一角色');
+    if (e.delta !== -original.e.delta) fail(`${at}.delta`, '冲正金额必须是原金额的相反数');
+    if (reversed.has(original.e.id)) fail(at, `流水 ${original.e.id} 已经被冲正过`);
+    reversed.add(original.e.id);
+  }
+  const initialized = new Set();
+  for (const { e, at } of entries.values()) {
+    if (e.source !== 'initialization' || e.kind !== 'income') continue;
+    if (initialized.has(e.pcId)) fail(at, '每个角色只能发放一次初始信用点');
+    initialized.add(e.pcId);
+  }
+
+  if (w.traumaLedger !== undefined) {
+    arr(w.traumaLedger, 'traumaLedger').forEach((t, i) => {
+      const at = `traumaLedger[${i}]`;
+      obj(t, at); id(t.id, `${at}.id`);
+      id(t.commandId, `${at}.commandId`);
+      str(t.pcId, `${at}.pcId`);
+      int(t.pcVersion, `${at}.pcVersion`, 0, MAX_CREDITS);
+      id(t.traumaId, `${at}.traumaId`);
+      oneOf(t.action, ['acquire', 'heal', 'void', 'restore'], `${at}.action`);
+      oneOf(t.status, ['active', 'healed', 'voided'], `${at}.status`);
+      ledgerText(c, t.description, `${at}.description`, 2000);
+      ledgerText(c, t.reason, `${at}.reason`, 1000);
+      num(t.occurredAt, `${at}.occurredAt`, 0);
+      if (t.remoteVersion !== undefined) int(t.remoteVersion, `${at}.remoteVersion`, 0, MAX_CREDITS);
+      if (t.sessionId != null) {
+        str(t.sessionId, `${at}.sessionId`);
+        if (!recordIds.has(t.sessionId)) fail(`${at}.sessionId`, `找不到场次 ${t.sessionId}`);
+      }
+      const wanted = { acquire: 'active', heal: 'healed', void: 'voided', restore: 'active' }[t.action];
+      if (t.status !== wanted) fail(at, `动作 ${t.action} 对应的状态必须是 ${wanted}`);
+      remember(versions, `${t.pcId}:${t.pcVersion}`, at, '版本号');
+      remember(commands, `${t.pcId}:${t.commandId}`, at, '命令号');
+    });
+    unique(w.traumaLedger, 'traumaLedger');
+  }
+}
+
 /** 校验整批快照的最终摆位；先投影所有物件，再查滑块，允许互换位置。 */
 export function checkRoomObjects(map, snapshots) {
   const c = checker('房间排布有问题：');
@@ -826,6 +999,18 @@ export function checkWorld(w, migrated = false) {
     if (p.hp !== undefined) num(p.hp, `party[${i}].hp`, 0);
     if (p.hpMax !== undefined) num(p.hpMax, `party[${i}].hpMax`, 0);
     if (p.sharp !== undefined) optBool(p.sharp, `party[${i}].sharp`);
+    // 信用点/创伤是后加的字段：旧工程没有也合法，有就按账本的严格规则查。
+    if (p.credits !== undefined) int(p.credits, `party[${i}].credits`, -MAX_CREDITS, MAX_CREDITS);
+    if (p.ledgerVersion !== undefined) int(p.ledgerVersion, `party[${i}].ledgerVersion`, 0, MAX_CREDITS);
+    if (p.traumas !== undefined) checkTraumaInstances(p.traumas, `party[${i}].traumas`, c);
+    if (p.source !== undefined) {
+      const s = obj(p.source, `party[${i}].source`);
+      oneOf(s.provider, ['singularity'], `party[${i}].source.provider`);
+      str(s.characterId, `party[${i}].source.characterId`);
+      str(s.playerId, `party[${i}].source.playerId`);
+      int(s.version, `party[${i}].source.version`, 0, MAX_CREDITS);
+      num(s.fetchedAt, `party[${i}].source.fetchedAt`, 0);
+    }
   });
   unique(w.party, 'party');
   if (w.judgments !== undefined) {
@@ -1071,6 +1256,8 @@ export function checkWorld(w, migrated = false) {
     arr(w.npcs, 'npcs').forEach((n, i) => checkNpc(n, `NPC「${typeof n?.name === 'string' ? n.name : i}」`, !migrated, c)); // 迁移前宽一点（旧存档缺的字段迁移会补），迁移后严格
     unique(w.npcs, 'npcs');
   }
+  // 场次/记账同样是可选字段；旧工程读出来就是空账本。
+  checkRecordsAndLedger(w, c);
 }
 
 /** 工程里声明了、却没有对应文件的媒体（has(id) 判断文件在不在）。

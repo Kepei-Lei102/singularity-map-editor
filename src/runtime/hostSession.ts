@@ -195,8 +195,10 @@ export function pendingFor(pcId: string, trialContext?: string): PendingJudgment
  * - 房间、D100、出生点、备注、流程图、记录、NPC、媒体列表都不带。
  * 编号（O/Z/T/C）在删之前按完整的世界算好放进 labels，所以玩家和主持人看到的编号一样。
  */
-export function playerWorld(w: World, mapId: string | null = w.playerMapId, pcId?: string): World {
+export function playerWorld(w: World, mapId: string | null = w.playerMapId, pcId?: string, opts: { private?: boolean } = {}): World {
   const valid = pcId ? w.party.some(p => p.id === pcId) : w.visionMode === 'shared';
+  // 私人卡只给绑定的玩家本人：观众和试玩窗口默认拿不到余额/创伤。
+  const privateCard = !!opts.private && valid && !!pcId;
   const layer = (m: GameMap) => !valid ? emptyVision(m.width * m.height) : pcId ? effectiveLayer(w, m, pcId) : m;
   const src = w.maps.find((m) => m.id === mapId);
   const pm = src && playerMap(src, layer(src), pcId);
@@ -251,8 +253,13 @@ export function playerWorld(w: World, mapId: string | null = w.playerMapId, pcId
   return {
     ...w,
     visionGroups: undefined, observationSeq: undefined, viewerId: pcId,
+    // 场次和记账是主持人账本，不给玩家；自己的余额/创伤只按人塞进 party[0]。
+    records: undefined, creditLedger: undefined, traumaLedger: undefined,
     // 只带自己那张卡：血、ME、六维区值够画状态条就行；技能走单独的公开清单。
-    party: pcId ? w.party.filter(p => p.id === pcId).map(p => ({ id: p.id, name: p.name, tags: [], color: p.color, attributes: p.attributes, hp: p.hp, hpMax: p.hpMax, me: p.me, meMax: p.meMax })) : [],
+    party: pcId ? w.party.filter(p => p.id === pcId).map(p => ({
+      id: p.id, name: p.name, tags: [], color: p.color, attributes: p.attributes, hp: p.hp, hpMax: p.hpMax, me: p.me, meMax: p.meMax,
+      ...(privateCard ? { credits: p.credits, traumas: p.traumas?.map((t) => ({ ...t })) } : {}),
+    })) : [],
     terrains: w.terrains.filter((t) => usedTerrains.has(t.id)),
     materials: (w.materials ?? []).filter((m) => usedMaterials.has(m.id)),
     flows: [], log: [], npcs: [], prefabs: [], combos: [], media: w.media.filter((m) => usedTextures.has(m.id)).map((m) => ({ ...m, name: '贴图' })), events: [],

@@ -497,6 +497,27 @@ export type Stance = '站' | '坐' | '蹲' | '躺' | '趴';
 /** 面向：4 向，不做斜向。 */
 export type Facing = '北' | '东' | '南' | '西';
 
+/** 主站角色来源：只存引用和版本，不存 PAT；刷新时按它回主站取最新卡。 */
+export interface ExternalCharacterSource {
+  provider: 'singularity';
+  characterId: string;
+  /** 主站玩家 ID，用来把这个角色加进主站场次。 */
+  playerId: string;
+  /** 主站角色 revision，记账时作为 expectedVersion。 */
+  version: number;
+  /** 最后一次从主站拉取的时间。 */
+  fetchedAt: number;
+}
+
+/** 本地场次对应的主站 playSession。 */
+export interface ExternalSessionRef {
+  provider: 'singularity';
+  sessionId: string;
+  /** 主站场次 revision，记账时作为 expectedSessionVersion。 */
+  version: number;
+  moduleId?: string;
+}
+
 export interface PC {
   visionGroupId?: Id | null; // undefined = 公共组，null = 独立
   id: Id;
@@ -527,6 +548,166 @@ export interface PC {
   dead?: boolean;
   /** 死在哪：地图 id 和小格坐标。尸体被搬走时跟着改。 */
   deathPlace?: { mapId: Id; x: number; y: number } | null;
+  /** 信用点余额：有符号安全整数，允许负债；不填按 0。 */
+  credits?: number;
+  /** 记账乐观锁：每次信用点/创伤写入后 +1。不填按 0。 */
+  ledgerVersion?: number;
+  /** 心理创伤实例（当前状态）。历史变更在 world.traumaLedger 里。 */
+  traumas?: TraumaInstance[];
+  /** 从主站导入时记录来源；没有这个字段的 PC 只能走本地账本。 */
+  source?: ExternalCharacterSource;
+}
+
+/** 心理创伤实例：绑定获得时的定义版本和描述快照；治愈、撤销都保留历史。 */
+export interface TraumaInstance {
+  id: Id;
+  /** 共享定义；先用纯文本时可以为空。 */
+  definitionId?: Id | null;
+  definitionVersion?: number | null;
+  /** 1–2000 字，写入时冻结。 */
+  description: string;
+  status: 'active' | 'healed' | 'voided';
+  acquiredSessionId?: Id | null;
+  acquiredAt: number; // epoch ms，实际发生时间
+  acquiredReason: string; // 1–1000 字
+  healedSessionId?: Id | null;
+  healedAt?: number | null;
+  healingReason?: string | null; // 1–1000 字
+}
+
+/** 一条信用点流水。账本条目就是事实来源，余额另存在 PC.credits 上。 */
+export interface CreditEntry {
+  id: Id;
+  /** 幂等命令号；同一个命令重试沿用同一个。 */
+  commandId: Id;
+  pcId: Id;
+  /** 记账后的账本版本；(pcId, pcVersion) 唯一。 */
+  pcVersion: number;
+  kind: 'income' | 'expense' | 'reversal';
+  source: 'session' | 'initialization' | 'adjustment';
+  /** source = session 时等于所属场次记录的 id。 */
+  sessionId?: Id | null;
+  /** 冲正指向的原流水；只有 reversal 有。 */
+  reversalOfEntryId?: Id | null;
+  delta: number; // 有符号，不能是 0
+  balanceBefore: number;
+  balanceAfter: number;
+  reason: string; // 1–1000 字
+  /** 记账人。现在只有主持人；留字段给以后的管理端。 */
+  actor?: string;
+  occurredAt: number; // epoch ms，实际发生时间
+  recordedAt: number; // epoch ms，入账时间
+  /** 主站对应流水；有它才能回主站冲正。 */
+  remoteEntryId?: Id | null;
+  /** 主站角色 revision；仅用于审计和刷新。 */
+  remoteVersion?: number;
+}
+
+/** 一次心理创伤变更，供「本场事件」按 sessionId 过滤。 */
+export interface TraumaChange {
+  id: Id;
+  /** 幂等命令号；和信用点流水共用同一个命令号空间。 */
+  commandId: Id;
+  pcId: Id;
+  /** 变更后的账本版本；(pcId, pcVersion) 唯一。 */
+  pcVersion: number;
+  traumaId: Id;
+  action: 'acquire' | 'heal' | 'void' | 'restore';
+  /** 1–2000 字。 */
+  description: string;
+  status: TraumaInstance['status'];
+  reason: string; // 1–1000 字
+  sessionId?: Id | null;
+  occurredAt: number; // epoch ms
+  /** 主站角色 revision；有它说明这条变更已经同步过。 */
+  remoteVersion?: number;
+}
+
+/** 一场正式记录：开团时建，参与者和场次版本跟着工程走。 */
+export interface PlayRecord {
+  id: Id;
+  title: string;
+  status: 'scheduled' | 'completed' | 'cancelled';
+  /** 每个角色最多一条。 */
+  participants: { pcId: Id; note?: string }[];
+  /** 场次级版本，冲突检测用。 */
+  version: number;
+  startedAt?: number; // epoch ms
+  endedAt?: number; // epoch ms
+  /** 主站场次映射；没有就是纯本地场次。 */
+  external?: ExternalSessionRef;
+}
+
+/** 玩家自己的信用点流水：只保留本人可见字段，不带命令号和版本。 */
+export interface PlayerCreditEntry {
+  id: Id;
+  kind: CreditEntry['kind'];
+  source: CreditEntry['source'];
+  delta: number;
+  reason: string;
+  occurredAt: number;
+  recordedAt: number;
+  sessionId?: Id | null;
+  /** 这条流水属于哪一场；自己的历史可以带旧场次标题。 */
+  sessionTitle?: string | null;
+  reversalOfEntryId?: Id | null;
+  /** 余额是私人信息，只给自己看。 */
+  balanceBefore: number;
+  balanceAfter: number;
+}
+
+/** 玩家端小队栏：只给身份和 HP/ME，不给别人的信用点和创伤。 */
+export interface PlayerRosterEntry {
+  id: Id;
+  name: string;
+  color: string;
+  hp?: number;
+  hpMax?: number;
+  me?: number;
+  meMax?: number;
+}
+
+/** 本场事件里的一条信用点变化。已去掉余额、命令号、版本和记账人。 */
+export interface PlayerCreditEvent {
+  kind: 'credit';
+  id: Id;
+  pcId: Id;
+  pcName: string;
+  creditKind: CreditEntry['kind'];
+  delta: number;
+  reason: string;
+  occurredAt: number;
+  reversalOfEntryId?: Id | null;
+  /** 这条原始流水后来被哪条冲正冲掉了；方便 UI 标「已冲正」。 */
+  reversedByEntryId?: Id | null;
+}
+
+/** 本场事件里的一条创伤变化。 */
+export interface PlayerTraumaEvent {
+  kind: 'trauma';
+  id: Id;
+  pcId: Id;
+  pcName: string;
+  traumaId: Id;
+  action: TraumaChange['action'];
+  description: string;
+  status: TraumaInstance['status'];
+  reason: string;
+  occurredAt: number;
+}
+
+export type PlayerSessionEvent = PlayerCreditEvent | PlayerTraumaEvent;
+
+/** 单独发给玩家窗口的账本载荷：自己的历史和本场公开事件。 */
+export interface PlayerLedger {
+  /** 自己最近 50 条流水，含初始化和调整。 */
+  history: PlayerCreditEntry[];
+  /** 队伍名单，只含 HP/ME。 */
+  roster: PlayerRosterEntry[];
+  /** 当前或最近一场的公开信息；没有场次时为 null。 */
+  session: { id: Id; title: string; status: PlayRecord['status'] } | null;
+  /** 只包含这一场的事，不带余额和旧场次。 */
+  feed: PlayerSessionEvent[];
 }
 
 export interface Effect {
@@ -1016,6 +1197,12 @@ export interface World {
   viewerId?: Id; // 仅定向玩家载荷，由主持人绑定
   marks: Mark[];
   npcs: Npc[];
+  /** 正式场次记录（开团记一本，跟工程走、可导出）。 */
+  records?: PlayRecord[];
+  /** 全部信用点流水（含初始化/调整）；本场事件按 sessionId 过滤。 */
+  creditLedger?: CreditEntry[];
+  /** 全部心理创伤变更流水；本场事件按 sessionId 过滤。 */
+  traumaLedger?: TraumaChange[];
   labels?: Record<Id, string>; // 只在发给玩家窗口的世界里有：删东西之前算好的编号，保证和主持人那边一致
   clues?: PlayerClue[]; // 只在发给玩家窗口的世界里有：全队公开过的线索（物件看不见了也不会忘）
 }
