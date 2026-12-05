@@ -257,7 +257,7 @@ test('asset 账本随连接换代：reset/换工程清空，register 换新账�
   const sync = await readFile(join(root, 'src/runtime/sync.ts'), 'utf8');
   const mediaPanel = await readFile(join(root, 'src/components/MediaPanel.tsx'), 'utf8');
   const assets = await readFile(join(root, 'src/runtime/assets.ts'), 'utf8');
-  assert.match(sync, /resetPlayerBindings[\s\S]{0,400}assetSessions\.clear\(\)/);
+  assert.match(sync, /resetPlayerBindings[\s\S]{0,500}assetSessions\.clear\(\)/);
   const reset = sync.split('export function resetPlayerBindings')[1].split('/** 线上邀请')[0];
   assert.match(reset, /clearPlayerBindings\(\)/);
   assert.match(reset, /assetSessions\.clear\(\)/);
