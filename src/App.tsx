@@ -71,7 +71,7 @@ const GUIDE_SEEN = 'ts-guide-seen-v0.2';
 function Editor() {
   const world = useWorld();
   const ui = useUI();
-  const [desk, setDesk] = useState<'dice' | 'roll' | 'ai' | 'skill' | 'squad' | null>(null);
+  const [desk, setDesk] = useState<'dice' | 'roll' | 'ai' | 'skill' | null>(null);
   const [guide, setGuide] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -200,7 +200,7 @@ function Editor() {
         <button onClick={() => setDesk(desk === 'roll' ? null : 'roll')}>掷骰与检定</button>
         <button onClick={() => setDesk(desk === 'dice' ? null : 'dice')}>骰子判定（旧）</button>
         <button onClick={() => setDesk(desk === 'ai' ? null : 'ai')}>本场 AI</button>
-        <button onClick={() => setDesk(desk === 'squad' ? null : 'squad')}>小队面板</button>
+        <button onClick={() => setUI({ squadOpen: !ui.squadOpen })}>小队面板</button>
         <button onClick={() => setDesk(desk === 'skill' ? null : 'skill')}>技能</button>
         {ui.trial && <button onClick={() => openPlayerWindow(ui.trial!.players[ui.trial!.current]?.pcId, true)}>打开试玩玩家端</button>}
         {run && <span className="session">第 {world.session} 场</span>}
@@ -269,7 +269,11 @@ function Editor() {
             {ui.pendingConn && <div className="banner">正在连线：起点在「{findMap(world, ui.pendingConn.mapId)?.name}」{cellName(ui.pendingConn.x, ui.pendingConn.y)}，点终点（可以先切到别的地图），Esc 取消</div>}
             <div className="help">滚轮缩放 · 空白拖动框选 · 空格/右键拖动平移 · ⌘C/⌘V 复制粘贴 · 删除整组 · 双击连接点跳转</div>
             <MediaDock />
-        
+            {ui.squadOpen && (
+              <div className="map-squad-float">
+                <HostSquadPanel onClose={() => setUI({ squadOpen: false })} />
+              </div>
+            )}
           </div>
           {!ui.trial && ui.mode !== 'edit' && <FlowPanel />}
         </div>
@@ -295,7 +299,6 @@ function Editor() {
         <button className="desk-close" onClick={() => setDesk(null)}>关闭面板</button>
         <div hidden={desk !== 'roll'}><HostDicePanel /></div>
         <div hidden={desk !== 'dice'}><JudgmentPanel /></div>
-        <div hidden={desk !== 'squad'}><HostSquadPanel /></div>
         <div hidden={desk !== 'ai'}><SessionAI active={desk === 'ai'} /></div>
         <div hidden={desk !== 'skill'}><SkillPanel /></div>
       </aside>

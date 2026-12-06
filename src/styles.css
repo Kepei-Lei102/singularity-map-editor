@@ -887,12 +887,33 @@ label.check.off { opacity: 0.45; }
 .squad-row-sub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .squad-row-vitals { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .squad-detail { flex: 1; min-width: 0; overflow-y: auto; padding-left: 12px; }
-.squad-modal { width: min(940px, 96vw); max-height: 88vh; overflow: hidden; }
-.squad-modal .squad-panel { height: min(72vh, 640px); }
 .host-squad-panel { display: flex; flex-direction: column; gap: 8px; height: calc(100vh - 150px); min-height: 360px; }
 .host-squad-panel .squad-panel { flex: 1; min-height: 0; height: auto; }
-.player-drawer.squad { height: 74%; max-height: 74%; }
-.player-drawer.squad .player-drawer-body { flex: 1; min-height: 0; overflow: hidden; display: flex; padding-bottom: 8px; }
+/* 主持端：小队面板浮在地图框体左侧。 */
+.map-squad-float {
+  position: absolute; left: 12px; top: 12px; bottom: 12px; width: min(860px, calc(100% - 24px));
+  z-index: 20; display: flex; flex-direction: column; overflow: hidden;
+  background: #1b1c22; color: var(--text); border: 1px solid #555166; border-radius: 12px;
+  box-shadow: 0 12px 50px #0008;
+}
+.map-squad-float .host-squad-panel { height: 100%; min-height: 0; gap: 0; }
+.map-squad-head {
+  flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+  border-bottom: 1px solid #2a2a33; font-size: 13px; color: var(--accent);
+}
+.map-squad-head .muted { font-size: 11px; }
+.map-squad-head .small { margin-left: auto; }
+.map-squad-float .squad-panel { flex: 1; min-height: 0; height: auto; padding: 0 10px 10px; }
+/* 小队是浮在地图框体左侧的面板，不是从底部铺满的抽屉。 */
+.player-drawer.squad {
+  left: 12px; right: auto; top: 64px; bottom: 56px; width: min(820px, calc(100vw - 24px));
+  height: auto; max-height: none; border: 1px solid #3a3a44; border-radius: 12px;
+  overflow: hidden; box-shadow: 0 12px 50px #0008;
+}
+.player-drawer.squad .player-drawer-body {
+  flex: 1; min-height: 0; overflow: hidden; display: flex;
+  padding: 0 10px 10px;
+}
 .player-drawer.squad .squad-panel { width: 100%; height: 100%; }
 .player-drawer.dice { max-height: 74%; }
 .player-drawer.dice .player-drawer-body { flex: 1; min-height: 0; overflow-y: auto; }
@@ -938,6 +959,8 @@ label.check.off { opacity: 0.45; }
   .squad-row { min-width: 190px; }
   .squad-row-vitals { display: none; }
   .squad-detail { padding-left: 0; padding-top: 8px; }
-  .squad-modal .squad-panel { height: 72vh; }
+  .player-drawer.squad { left: 8px; right: 8px; width: auto; top: 56px; bottom: 56px; }
+  .map-squad-float { left: 6px; right: 6px; top: 6px; bottom: 6px; width: auto; }
+  .map-squad-head .muted { display: none; }
   .player-dock { flex-wrap: wrap; max-width: calc(100vw - 20px); justify-content: flex-end; }
 }
